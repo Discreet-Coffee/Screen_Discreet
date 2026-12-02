@@ -1042,7 +1042,7 @@ static void update_tuning() {
 //  screen's own "no Wi-Fi" and "machine not found":
 //    - an error pops up in the middle with an OK button; afterwards the banner
 //      under the top bar stays red while it is still active
-//    - a heads-up or good news shows at the bottom for 3 seconds
+//    - a heads-up or good news shows at the top (under the top bar) for 3 seconds
 //  OK only dismisses it on this screen. Same rules as the web page (alerts.js).
 #define ALERT_MESSAGE_MS       3000
 #define ALERT_FRESH_S          10      // on start-up, older heads-ups and good news are skipped
@@ -1126,6 +1126,9 @@ static void message_show_next() {
   else                          snprintf(b, sizeof(b), "%s", m.title);
   set_text(g_msgLbl, b);
   lv_obj_set_style_border_color(g_msgBox, m.kind == ALERT_HEADS_UP ? C_AMBER : C_GREEN, 0);
+  // at the top, just under the top bar, or under the banner if that is showing
+  const bool bannerShown = !lv_obj_has_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_align(g_msgBox, LV_ALIGN_TOP_MID, 0, BAR_H + (bannerShown ? 48 : 8));
   lv_obj_clear_flag(g_msgBox, LV_OBJ_FLAG_HIDDEN);
   g_msgShowing = true;
   g_msgShownAt = lv_tick_get();
@@ -1173,7 +1176,7 @@ static void alerts_build() {
 
   g_msgBox = lv_obj_create(lv_layer_top());
   lv_obj_set_size(g_msgBox, 820, LV_SIZE_CONTENT);
-  lv_obj_align(g_msgBox, LV_ALIGN_BOTTOM_MID, 0, -20);
+  lv_obj_align(g_msgBox, LV_ALIGN_TOP_MID, 0, BAR_H + 8);
   lv_obj_set_style_bg_color(g_msgBox, C_CARD, 0);
   lv_obj_set_style_radius(g_msgBox, 16, 0);
   lv_obj_set_style_border_width(g_msgBox, 3, 0);

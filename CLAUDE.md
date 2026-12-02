@@ -34,7 +34,7 @@ holds placeholders. If that file is ever renamed, update `.gitignore` first.
 ## Alerts
 
 The screen pops up the machine's errors (OK button, then a red banner while active) and
-shows heads-ups and good news for 3 s, plus its own "No Wi-Fi" and "Machine not found"
+shows heads-ups and good news at the top for 3 s, plus its own "No Wi-Fi" and "Machine not found"
 (after 5 s). Same rules as the machine's web page (`alerts.js`). Code: the alerts section
 of `screen_discreet_ui.cpp`.
 
