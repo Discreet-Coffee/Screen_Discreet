@@ -1,0 +1,33 @@
+# Discreet Screen
+
+The touchscreen for **Discreet**, the Gaggia Classic controller. It runs on a
+**Waveshare ESP32-S3 Touch LCD 7B** (7 inch, 1024 x 600) and talks to the machine
+over Wi-Fi: it shows temperature, pressure and the shot graph, and sends the
+button presses to the machine.
+
+![Brew screen](preview_brew.png)
+
+## What you need
+
+- A Waveshare ESP32-S3 Touch LCD 7B
+- A Discreet machine on the same Wi-Fi network
+- The Arduino IDE with the **ESP32 board package 3.3.12** (by Espressif)
+- The screen libraries (from the Discreet Discord, `screen_libraries.zip`):
+  - LVGL 8.4.0, with its settings file `lv_conf.h`
+  - ArduinoJson 7.4.3
+  - Screen Libs (the Waveshare display, touch and I2C drivers)
+
+## First build
+
+1. Copy the libraries into your Arduino `libraries` folder.
+2. Copy `wifi_secrets_example.h` to `wifi_secrets.h` and put in your Wi-Fi name and
+   password. This file is never uploaded to GitHub.
+3. Check `discreet_config.h`. The defaults find the machine at `discreet.local`.
+4. Open `Screen_Discreet.ino`, select the ESP32-S3 board and upload over USB.
+
+After the first upload, updates can go over Wi-Fi: the screen shows up in the
+Arduino IDE port list as `discreet-screen`.
+
+## Related
+
+The machine firmware is a separate project: [Discreet-Coffee/Discreet](https://github.com/Discreet-Coffee/Discreet).

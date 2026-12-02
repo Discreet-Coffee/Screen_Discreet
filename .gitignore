@@ -1,0 +1,11 @@
+# Your own Wi-Fi details (copy wifi_secrets_example.h to make it)
+wifi_secrets.h
+
+# Build output and editor files
+build/
+*.bin
+*.elf
+*.map
+.vscode/
+.DS_Store
+Thumbs.db
