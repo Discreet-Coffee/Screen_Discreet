@@ -4,17 +4,18 @@
 //
 //  This replaces Screen_V1_4.ino. Everything else in the folder (rgb_lcd_port,
 //  gt911, touch, i2c, io_extension, esp_lv_adapter_arduino) stays as it is.
-//  Edit discreet_config.h first (Wi-Fi name and password).
+//  First copy screen_discreet_wifi_secrets_example.h to screen_discreet_wifi_secrets.h
+//  and put in your Wi-Fi name and password. Other settings: screen_discreet_config.h.
 // ============================================================================
 #include <Arduino.h>
 #include <esp_log.h>
 
 #include "esp_lv_adapter_arduino.h"
-#include "discreet_net.h"
-#include "discreet_ui.h"
+#include "screen_discreet_net.h"
+#include "screen_discreet_ui.h"
 #include <WiFi.h>
 #include <ArduinoOTA.h>
-#include "discreet_config.h"
+#include "screen_discreet_config.h"
 
 
 static bool otaStarted = false;

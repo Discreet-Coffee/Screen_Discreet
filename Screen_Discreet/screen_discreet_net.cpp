@@ -3,8 +3,8 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <math.h>
-#include "discreet_net.h"
-#include "discreet_config.h"
+#include "screen_discreet_net.h"
+#include "screen_discreet_config.h"
 
 // ---------------------------------------------------------------- state ----
 static SemaphoreHandle_t g_mtx;

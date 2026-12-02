@@ -4,7 +4,14 @@ The touchscreen for the Discreet coffee machine controller, built by Skorch (not
 professional embedded developer, so explain things in plain English).
 
 - Board: **Waveshare ESP32-S3 Touch LCD 7B** (1024 x 600), LVGL 8.4.
-- Build: ESP32 Arduino core **3.3.12** (not the machine's 2.0.17).
+- Build: Waveshare's **esp32-XIP 3.1.1** board package (in the IDE's Arduino15 folder), not the
+  machine's 2.0.17 and not the IDE's standard 3.3.12. FQBN:
+  `esp32-XIP-3.1.1:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi,CDCOnBoot=cdc,FlashMode=qio`
+  Compile with arduino-cli using a config whose `user` folder is empty, plus
+  `--libraries <workspace>/libraries/screen_libraries`, so only the screen's libraries are seen.
+  A full build takes about 4 minutes (LVGL).
+- File names: every file in the sketch starts with `screen_discreet_` (except the `.ino`,
+  which must match its folder), so they are never confused with the machine's files.
 - Libraries: `../../libraries/screen_libraries/` (in the workspace, outside git) only (LVGL 8.4.0 + `lv_conf.h`, ArduinoJson 7.4.3,
   Screen Libs from Waveshare). Never use `../../libraries/discreet_libraries/`.
 - Git: its own repository, https://github.com/Discreet-Coffee/Screen_Discreet
@@ -20,8 +27,9 @@ This project is separate from the machine firmware (`../Discreet_V2.0/`, its own
 
 ## Secrets
 
-Wi-Fi details are in `wifi_secrets.h`, which `.gitignore` keeps off GitHub. Never put a
-real name or password in any other file. `wifi_secrets_example.h` holds placeholders.
+Wi-Fi details are in `screen_discreet_wifi_secrets.h`, which `.gitignore` keeps off GitHub.
+Never put a real name or password in any other file. `screen_discreet_wifi_secrets_example.h`
+holds placeholders. If that file is ever renamed, update `.gitignore` first.
 
 ## Open work (from the machine side)
 

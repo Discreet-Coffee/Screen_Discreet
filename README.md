@@ -11,20 +11,34 @@ button presses to the machine.
 
 - A Waveshare ESP32-S3 Touch LCD 7B
 - A Discreet machine on the same Wi-Fi network
-- The Arduino IDE with the **ESP32 board package 3.3.12** (by Espressif)
+- The Arduino IDE with Waveshare's **ESP32 XIP board package, version 3.1.1**
+  (the board appears as "Waveshare ESP32S3 XIP")
 - The screen libraries (from the Discreet Discord, `screen_libraries.zip`):
   - LVGL 8.4.0, with its settings file `lv_conf.h`
   - ArduinoJson 7.4.3
   - Screen Libs (the Waveshare display, touch and I2C drivers)
 
+## Board settings (Arduino IDE, Tools menu)
+
+| Setting | Value |
+|---|---|
+| Board | Waveshare ESP32S3 XIP |
+| Flash Size | 16MB (128Mb) |
+| Partition Scheme | 16M Flash (3MB APP/9.9MB FATFS) |
+| PSRAM | OPI PSRAM |
+| USB CDC On Boot | Enabled |
+| Flash Mode | QIO 80MHz |
+
 ## First build
 
 1. Copy the libraries into your Arduino `libraries` folder.
-2. In the `Screen_Discreet` folder, copy `wifi_secrets_example.h` to `wifi_secrets.h` and put in your Wi-Fi name and
-   password. This file is never uploaded to GitHub.
-3. Check `Screen_Discreet/discreet_config.h`. The defaults find the machine at `discreet.local`.
-4. Open the `Screen_Discreet` folder (`Screen_Discreet.ino`) in the Arduino IDE, select the
-   ESP32-S3 board and upload over USB.
+2. In the `Screen_Discreet` folder, copy `screen_discreet_wifi_secrets_example.h` to
+   `screen_discreet_wifi_secrets.h` and put in your Wi-Fi name and password. This file
+   is never uploaded to GitHub.
+3. Check `Screen_Discreet/screen_discreet_config.h`. The defaults find the machine at
+   `discreet.local`.
+4. Open the `Screen_Discreet` folder (`Screen_Discreet.ino`) in the Arduino IDE, choose
+   the board settings above and upload over USB.
 
 After the first upload, updates can go over Wi-Fi: the screen shows up in the
 Arduino IDE port list as `discreet-screen`.

@@ -5,9 +5,9 @@
 #pragma once
 
 // ---- Wi-Fi (must be the same network as the coffee machine) ----
-// The name and password live in wifi_secrets.h, which is never uploaded to GitHub.
-// First time: copy wifi_secrets_example.h to wifi_secrets.h and fill it in.
-#include "wifi_secrets.h"
+// The name and password live in screen_discreet_wifi_secrets.h, which is never uploaded to GitHub.
+// First time: copy screen_discreet_wifi_secrets_example.h to screen_discreet_wifi_secrets.h and fill it in.
+#include "screen_discreet_wifi_secrets.h"
 
 // ---- Finding the machine ----
 // The screen looks up MACHINE_HOST once (as your working sketch did) and keeps the

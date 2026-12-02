@@ -8,9 +8,9 @@
 //
 //  All colours are in the block just below if you want to restyle it.
 // ============================================================================
-#include "discreet_ui.h"
-#include "discreet_net.h"
-#include "discreet_config.h"
+#include "screen_discreet_ui.h"
+#include "screen_discreet_net.h"
+#include "screen_discreet_config.h"
 #include "lvgl.h"
 #include <stdio.h>
 #include <stdint.h>
