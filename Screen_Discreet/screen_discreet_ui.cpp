@@ -318,23 +318,23 @@ static void restore_tare_label(lv_timer_t *t) {
 
 static void tare_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-  net_send_adjust("tare", 0);
+  net_send_command("tare");
   lv_label_set_text(btn_label(g_btnTare), "TARED");
   lv_timer_t *t = lv_timer_create(restore_tare_label, 900, NULL);
   lv_timer_set_repeat_count(t, 1);
 }
 
 static void brew_cb(lv_event_t *e) {
-  if (lv_event_get_code(e) == LV_EVENT_CLICKED) net_send_adjust("stopsteam", 0);
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) net_send_command("steamOff");
 }
 static void steam_cb(lv_event_t *e) {
-  if (lv_event_get_code(e) == LV_EVENT_CLICKED) net_send_adjust("steam", 0);
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) net_send_command("steamOn");
 }
 
 static void pause_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
   g_paused = !g_paused;
-  net_send_adjust(g_paused ? "Pause" : "Resume", 0);
+  net_send_command(g_paused ? "pumpPause" : "pumpResume");
   lv_label_set_text(g_lblPause, g_paused ? "RESUME PUMP" : "PAUSE PUMP");
   lv_obj_set_style_bg_color(g_btnPause, g_paused ? C_RED : C_BTN, 0);
   lv_obj_set_style_text_color(g_lblPause, g_paused ? C_WHITE : C_TEXT, 0);
@@ -560,13 +560,13 @@ static const float g_ctlMax[N_CTL] = {100, 13, 20, 9, 20, 60, 20};
 static void build_controls_page(lv_obj_t *page) {
   struct Tile { const char *title; const char *var; };
   static const Tile tiles[N_CTL] = {
-    {"BREW TEMP " DEG "C",     "setpoint"},
-    {"PRESSURE  bar",          "pressuresetpoint"},
-    {"PRE-INFUSION  sec",      "preinftime"},
-    {"PRE-INF PRESSURE  bar",  "prepressure"},
-    {"BLOOM  sec",             "bloomtime"},
-    {"BREW WEIGHT  g",         "targetweight"},
-    {"DRIP OFFSET  g",         "weightoffset"},
+    {"BREW TEMP " DEG "C",     "brewTempC"},
+    {"PRESSURE  bar",          "extractionPressureBar"},
+    {"PRE-INFUSION  sec",      "preinfusionS"},
+    {"PRE-INF PRESSURE  bar",  "preinfusionPressureBar"},
+    {"BLOOM  sec",             "bloomS"},
+    {"BREW WEIGHT  g",         "targetWeightG"},
+    {"DRIP OFFSET  g",         "weightOffsetG"},
   };
   const lv_color_t cols[N_CTL] = {C_RED, C_BLUE, C_GREEN, C_TEAL, C_GREEN, C_BLUE, C_AMBER};
 
@@ -1037,16 +1037,247 @@ static void update_tuning() {
   }
 }
 
+// ------------------------------------------------------------- alerts -----
+//  The machine's errors, heads-ups and good news (/api/alerts), plus the
+//  screen's own "no Wi-Fi" and "machine not found":
+//    - an error pops up in the middle with an OK button; afterwards the banner
+//      under the top bar stays red while it is still active
+//    - a heads-up or good news shows at the bottom for 3 seconds
+//  OK only dismisses it on this screen. Same rules as the web page (alerts.js).
+#define ALERT_MESSAGE_MS       3000
+#define ALERT_FRESH_S          10      // on start-up, older heads-ups and good news are skipped
+#define SCREEN_ALERT_AFTER_MS  5000    // the screen's own problems pop up only if they last this long
+#define ALERT_REMEMBER         30
+#define KEY_NO_WIFI            0xFFFFFF01u
+#define KEY_NO_MACHINE         0xFFFFFF02u
+
+struct PopupItem { uint32_t key; char code[16]; char title[48]; char advice[224]; bool latched; };
+static PopupItem g_popQ[6];
+static int       g_popN = 0;
+static AlertInfo g_msgQ[6];
+static int       g_msgN = 0;
+static bool      g_msgShowing = false;
+static uint32_t  g_msgShownAt = 0;
+static uint32_t  g_dismissed[ALERT_REMEMBER];
+static int       g_dismissedN = 0, g_dismissedNext = 0;
+static uint32_t  g_alertSeenId = 0, g_alertSeq = 0;
+static bool      g_alertFirst = true;
+static MachineAlerts g_al;
+static uint32_t  g_offlineSince = 0;
+static bool      g_screenAlertQueued = false;
+static lv_obj_t *g_popOv, *g_popCode, *g_popTitle, *g_popAdvice, *g_popNote;
+static lv_obj_t *g_msgBox, *g_msgLbl;
+
+static bool alert_dismissed(uint32_t key) {
+  for (int i = 0; i < g_dismissedN; i++) if (g_dismissed[i] == key) return true;
+  return false;
+}
+static void alert_remember(uint32_t key) {
+  g_dismissed[g_dismissedNext] = key;
+  g_dismissedNext = (g_dismissedNext + 1) % ALERT_REMEMBER;
+  if (g_dismissedN < ALERT_REMEMBER) g_dismissedN++;
+}
+static void alert_forget(uint32_t key) {
+  for (int i = 0; i < g_dismissedN; i++) if (g_dismissed[i] == key) g_dismissed[i] = 0;
+}
+
+static void popup_show_next() {
+  if (g_popN == 0) { lv_obj_add_flag(g_popOv, LV_OBJ_FLAG_HIDDEN); return; }
+  const PopupItem &p = g_popQ[0];
+  set_text(g_popCode, p.code);
+  set_text(g_popTitle, p.title);
+  set_text(g_popAdvice, p.advice);
+  set_text(g_popNote, p.latched ? "Locked until the machine is switched off and on." : "");
+  lv_obj_clear_flag(g_popOv, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void popup_remove(int i) {
+  for (int j = i; j < g_popN - 1; j++) g_popQ[j] = g_popQ[j + 1];
+  g_popN--;
+}
+
+static void popup_queue(uint32_t key, const char *code, const char *title, const char *advice, bool latched) {
+  if (alert_dismissed(key)) return;
+  for (int i = 0; i < g_popN; i++) if (g_popQ[i].key == key) return;
+  if (g_popN >= (int)(sizeof(g_popQ) / sizeof(g_popQ[0]))) return;
+  PopupItem &p = g_popQ[g_popN++];
+  p.key = key;
+  snprintf(p.code, sizeof(p.code), "%s", code);
+  snprintf(p.title, sizeof(p.title), "%s", title);
+  snprintf(p.advice, sizeof(p.advice), "%s", advice);
+  p.latched = latched;
+  if (g_popN == 1) popup_show_next();
+}
+
+static void popup_ok_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_popN == 0) return;
+  alert_remember(g_popQ[0].key);
+  popup_remove(0);
+  popup_show_next();
+}
+
+static void message_show_next() {
+  if (g_msgN == 0) { g_msgShowing = false; lv_obj_add_flag(g_msgBox, LV_OBJ_FLAG_HIDDEN); return; }
+  const AlertInfo m = g_msgQ[0];
+  for (int j = 0; j < g_msgN - 1; j++) g_msgQ[j] = g_msgQ[j + 1];
+  g_msgN--;
+  char b[300];
+  if (m.kind == ALERT_HEADS_UP) snprintf(b, sizeof(b), "%s  %s. %s", m.code, m.title, m.advice);
+  else                          snprintf(b, sizeof(b), "%s", m.title);
+  set_text(g_msgLbl, b);
+  lv_obj_set_style_border_color(g_msgBox, m.kind == ALERT_HEADS_UP ? C_AMBER : C_GREEN, 0);
+  lv_obj_clear_flag(g_msgBox, LV_OBJ_FLAG_HIDDEN);
+  g_msgShowing = true;
+  g_msgShownAt = lv_tick_get();
+}
+
+static void message_queue(const AlertInfo &m) {
+  if (g_msgN >= (int)(sizeof(g_msgQ) / sizeof(g_msgQ[0]))) return;
+  g_msgQ[g_msgN++] = m;
+  if (!g_msgShowing) message_show_next();
+}
+
+static void alerts_build() {
+  g_popOv = lv_obj_create(lv_layer_top());
+  lv_obj_set_pos(g_popOv, 0, 0);
+  lv_obj_set_size(g_popOv, SCR_W, SCR_H);
+  lv_obj_set_style_bg_color(g_popOv, lv_color_hex(0x000000), 0);
+  lv_obj_set_style_bg_opa(g_popOv, LV_OPA_50, 0);
+  lv_obj_set_style_border_width(g_popOv, 0, 0);
+  lv_obj_set_style_radius(g_popOv, 0, 0);
+  lv_obj_clear_flag(g_popOv, LV_OBJ_FLAG_SCROLLABLE);
+
+  lv_obj_t *box = lv_obj_create(g_popOv);
+  lv_obj_set_size(box, 640, 360);
+  lv_obj_center(box);
+  lv_obj_set_style_bg_color(box, C_CARD, 0);
+  lv_obj_set_style_radius(box, 18, 0);
+  lv_obj_set_style_border_width(box, 3, 0);
+  lv_obj_set_style_border_color(box, C_RED, 0);
+  lv_obj_set_style_pad_all(box, 0, 0);
+  lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+
+  g_popCode = mk_label(box, "", FONT_S, C_RED);
+  lv_obj_align(g_popCode, LV_ALIGN_TOP_MID, 0, 22);
+  g_popTitle = mk_label(box, "", FONT_L, C_TEXT);
+  lv_obj_align(g_popTitle, LV_ALIGN_TOP_MID, 0, 50);
+  g_popAdvice = mk_label(box, "", FONT_M, C_TEXT);
+  lv_label_set_long_mode(g_popAdvice, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_popAdvice, 560);
+  lv_obj_set_style_text_align(g_popAdvice, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(g_popAdvice, LV_ALIGN_TOP_MID, 0, 106);
+  g_popNote = mk_label(box, "", FONT_S, C_RED);
+  lv_obj_align(g_popNote, LV_ALIGN_TOP_MID, 0, 214);
+  mk_btn(box, "OK", 220, 262, 200, 66, C_RED, C_WHITE, FONT_L, popup_ok_cb, NULL);
+  lv_obj_add_flag(g_popOv, LV_OBJ_FLAG_HIDDEN);
+
+  g_msgBox = lv_obj_create(lv_layer_top());
+  lv_obj_set_size(g_msgBox, 820, LV_SIZE_CONTENT);
+  lv_obj_align(g_msgBox, LV_ALIGN_BOTTOM_MID, 0, -20);
+  lv_obj_set_style_bg_color(g_msgBox, C_CARD, 0);
+  lv_obj_set_style_radius(g_msgBox, 16, 0);
+  lv_obj_set_style_border_width(g_msgBox, 3, 0);
+  lv_obj_set_style_border_color(g_msgBox, C_AMBER, 0);
+  lv_obj_set_style_shadow_width(g_msgBox, 16, 0);
+  lv_obj_set_style_shadow_opa(g_msgBox, LV_OPA_30, 0);
+  lv_obj_set_style_pad_all(g_msgBox, 16, 0);
+  lv_obj_clear_flag(g_msgBox, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_clear_flag(g_msgBox, LV_OBJ_FLAG_CLICKABLE);         // touches go through to the page
+  g_msgLbl = mk_label(g_msgBox, "", FONT_M, C_TEXT);
+  lv_label_set_long_mode(g_msgLbl, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_msgLbl, 780);
+  lv_obj_set_style_text_align(g_msgLbl, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_add_flag(g_msgBox, LV_OBJ_FLAG_HIDDEN);
+}
+
+// The screen's own problems: pop up once if they last more than 5 seconds, and
+// close by themselves when the connection is back.
+static void alerts_screen_tick(bool online, int link) {
+  if (online) {
+    g_offlineSince = 0;
+    if (g_screenAlertQueued) {
+      for (int i = g_popN - 1; i >= 0; i--)
+        if (g_popQ[i].key == KEY_NO_WIFI || g_popQ[i].key == KEY_NO_MACHINE) popup_remove(i);
+      popup_show_next();
+      alert_forget(KEY_NO_WIFI);
+      alert_forget(KEY_NO_MACHINE);
+      g_screenAlertQueued = false;
+    }
+    return;
+  }
+  if (g_offlineSince == 0) { g_offlineSince = lv_tick_get(); return; }
+  if (g_screenAlertQueued || lv_tick_elaps(g_offlineSince) < SCREEN_ALERT_AFTER_MS) return;
+  g_screenAlertQueued = true;
+  if (link == NET_WIFI_DOWN)
+    popup_queue(KEY_NO_WIFI, "SCREEN", "No Wi-Fi",
+                "The screen can't connect to " WIFI_SSID ". Check the router, and the Wi-Fi name and "
+                "password in screen_discreet_wifi_secrets.h.", false);
+  else
+    popup_queue(KEY_NO_MACHINE, "SCREEN", "Machine not found",
+                "Wi-Fi is fine, but the screen can't reach the coffee machine (" MACHINE_HOST "). "
+                "Check the machine is switched on.", false);
+}
+
+// The machine's alerts: new events since the last one shown, and every active error.
+static void alerts_machine_tick() {
+  if (!net_get_alerts(g_al, g_alertSeq)) return;
+  g_alertSeq = g_al.seq;
+  if (g_al.lastId < g_alertSeenId) {                     // the machine restarted: start afresh
+    g_alertSeenId = 0;
+    g_dismissedN = 0;
+    g_dismissedNext = 0;
+  }
+  char code[16];
+  for (int i = 0; i < g_al.activeCount; i++) {          // first: these also say if it is locked
+    const AlertInfo &a = g_al.active[i];
+    snprintf(code, sizeof(code), "ERROR %s", a.code);
+    popup_queue(a.id, code, a.title, a.advice, a.latched);
+  }
+  for (int i = 0; i < g_al.eventCount; i++) {
+    const AlertInfo &e = g_al.events[i];
+    if (e.id <= g_alertSeenId) continue;
+    if (g_alertFirst && e.agoS > ALERT_FRESH_S) continue;  // old news when the screen starts
+    if (e.kind == ALERT_ERROR) {
+      // an error that has already cleared (for example E1 ended by the brew switch) still pops up once
+      snprintf(code, sizeof(code), "ERROR %s", e.code);
+      popup_queue(e.id, code, e.title, e.advice, false);
+    } else {
+      message_queue(e);
+    }
+  }
+  g_alertSeenId = g_al.lastId;
+  g_alertFirst = false;
+}
+
+static void alerts_tick(bool online, int link) {
+  alerts_screen_tick(online, link);
+  if (online) alerts_machine_tick();
+  if (g_msgShowing && lv_tick_elaps(g_msgShownAt) >= ALERT_MESSAGE_MS) message_show_next();
+}
+
 static void ui_tick(lv_timer_t *t) {
   MachineData d;
   bool online = net_get_data(d);
-
-  // connection indicator and banner
   int link = net_link_state();
+  alerts_tick(online, link);
+
+  // connection indicator and banner (red strip of the machine's active errors while online)
   if (online) {
     lv_obj_set_style_bg_color(g_dot, C_GREEN, 0);
     set_text(g_lblConn, "Online");
-    lv_obj_add_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
+    if (g_al.activeCount > 0) {
+      char b[200] = "";
+      for (int i = 0; i < g_al.activeCount; i++) {
+        size_t n = strlen(b);
+        snprintf(b + n, sizeof(b) - n, "%s%s %s", i ? "    |    " : "", g_al.active[i].code, g_al.active[i].title);
+      }
+      lv_obj_set_style_bg_color(g_banner, C_RED, 0);
+      lv_obj_set_style_text_color(g_bannerLbl, C_WHITE, 0);
+      set_text(g_bannerLbl, b);
+      lv_obj_clear_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
+    } else {
+      lv_obj_add_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
+    }
   } else if (link == NET_WIFI_DOWN) {
     lv_obj_set_style_bg_color(g_dot, C_RED, 0);
     set_text(g_lblConn, "No Wi-Fi");
@@ -1119,6 +1350,8 @@ void ui_init() {
   lv_obj_clear_flag(g_banner, LV_OBJ_FLAG_SCROLLABLE);
   g_bannerLbl = mk_label(g_banner, "", FONT_M, C_WHITE);
   lv_obj_center(g_bannerLbl);
+
+  alerts_build();
 
   g_lastActChange = lv_tick_get();
   show_page(0);

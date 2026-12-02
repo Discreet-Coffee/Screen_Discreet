@@ -10,7 +10,8 @@ button presses to the machine.
 ## What you need
 
 - A Waveshare ESP32-S3 Touch LCD 7B
-- A Discreet machine on the same Wi-Fi network
+- A Discreet machine running **Discreet V2** firmware, on the same Wi-Fi network
+  (the screen uses V2's `/api/...` addresses, and shows its error pop-ups)
 - The Arduino IDE with Waveshare's **ESP32 XIP board package, version 3.1.1**
   (the board appears as "Waveshare ESP32S3 XIP")
 - The screen libraries (from the Discreet Discord, `screen_libraries.zip`):

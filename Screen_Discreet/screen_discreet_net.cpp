@@ -3,14 +3,17 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <math.h>
+#include <string.h>
 #include "screen_discreet_net.h"
 #include "screen_discreet_config.h"
+
+#define ALERTS_POLL_MS 1000
 
 // ---------------------------------------------------------------- state ----
 static SemaphoreHandle_t g_mtx;
 static MachineData       g_data;
+static MachineAlerts     g_alerts;
 static MachineConfig     g_cfg;
-static String            g_cfgRaw;            // last config.json from the machine
 static MachineConfig     g_cfgToSave;
 static volatile int      g_saveStatus = 0;
 static volatile bool     g_cfgLoadRequested = false;
@@ -22,9 +25,11 @@ static uint32_t          g_seq = 0;
 static volatile bool     g_paused = false;
 static volatile int      g_link = NET_WIFI_DOWN;
 
+enum { CMD_ADJUST = 0, CMD_COMMAND = 1 };
 struct Cmd {
-  char var[24];
-  int  val;
+  uint8_t kind;
+  char    name[28];
+  int     delta;
 };
 
 static inline void lock()   { xSemaphoreTake(g_mtx, portMAX_DELAY); }
@@ -67,37 +72,37 @@ static void setOffline() {
   unlock();
 }
 
+// GET /api/status, mapped onto the values the pages already use.
 static bool pollValues() {
   String body;
-  if (!httpGet("/getValues", body)) return false;
+  if (!httpGet("/api/status", body)) return false;
 
-  DynamicJsonDocument doc(1536);
+  DynamicJsonDocument doc(2048);
   if (deserializeJson(doc, body)) return false;
+  JsonObject set  = doc["settings"];
+  JsonObject live = doc["live"];
 
   MachineData d;
-  d.temp             = doc["temp"] | 0.0f;
-  d.pressure         = doc["pressure"] | 0.0f;
-  d.weight           = doc["weight"] | 0.0f;
-  d.setpoint         = doc["setpoint"] | 0;
-  d.pressuresetpoint = doc["pressuresetpoint"] | 0;
-  d.preinftime       = doc["preinftime"] | 0;
-  d.bloomtime        = doc["bloomtime"] | 0;
-  d.actime           = doc["actime"] | 0;
-  d.pumppower        = doc["pumppower"] | 0;
-  d.prepressure      = doc["prepressure"] | (doc["preinfpress"] | 0.0f);
-  d.targetweight     = doc["targetweight"] | 0.0f;
-  d.weightoffset     = doc["weightoffset"] | 0.0f;
-  d.Kp               = doc["Kp"] | (doc["kp"] | 0.0f);
-  d.Ki               = doc["Ki"] | (doc["ki"] | 0.0f);
-  d.Kd               = doc["Kd"] | (doc["kd"] | 0.0f);
-  d.steamSetpoint    = doc["steamSetpoint"] | 0.0f;
+  d.temp             = doc["temperatureC"] | 0.0f;
+  d.pressure         = doc["pressureBar"] | 0.0f;
+  d.weight           = doc["weightG"] | 0.0f;
+  d.setpoint         = (int)(doc["targetTempC"] | 0.0f);      // the heater's target now (brew or steam)
+  d.pressuresetpoint = live["extractionPressureBar"] | 0;
+  d.preinftime       = live["preinfusionS"] | 0;
+  d.bloomtime        = live["bloomS"] | 0;
+  d.prepressure      = live["preinfusionPressureBar"] | 0.0f;
+  d.actime           = doc["shotSeconds"] | 0;
+  d.pumppower        = doc["pumpPower"] | 0;
+  d.targetweight     = set["targetWeightG"] | 0.0f;
+  d.weightoffset     = set["weightOffsetG"] | 0.0f;
+  d.Kp               = set["pidKp"] | 0.0f;
+  d.Ki               = set["pidKi"] | 0.0f;
+  d.Kd               = set["pidKd"] | 0.0f;
+  d.steamSetpoint    = set["steamTempC"] | 0.0f;
   d.scaleOn          = doc["scaleOn"] | false;
-
-  // Optional fields: used if the machine sends them, otherwise inferred.
-  d.weightSource = doc["weightSource"] | -1;
-  if (!doc["steaming"].isNull()) d.steaming = doc["steaming"].as<bool>();
-  else if (doc["brewTemp"].is<const char*>() && strcmp(doc["brewTemp"] | "", "Steam") == 0) d.steaming = true;
-  else                           d.steaming = (d.setpoint >= STEAM_THRESHOLD_C);
+  d.steaming         = doc["steaming"] | false;
+  const char* src    = doc["scaleSource"] | "";
+  d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : 0;
 
   d.online = true;
   lock();
@@ -107,14 +112,55 @@ static bool pollValues() {
   return true;
 }
 
+static void copyText(char* to, size_t size, const char* from) {
+  strncpy(to, from ? from : "", size - 1);
+  to[size - 1] = 0;
+}
+
+static void readAlert(JsonObject o, AlertInfo& a) {
+  a.id      = o["id"] | 0;
+  const char* kind = o["kind"] | "goodNews";
+  a.kind    = strcmp(kind, "error") == 0 ? ALERT_ERROR : strcmp(kind, "headsUp") == 0 ? ALERT_HEADS_UP : ALERT_GOOD_NEWS;
+  a.number  = o["number"] | 0;
+  copyText(a.code, sizeof(a.code), o["code"] | "");
+  copyText(a.title, sizeof(a.title), o["title"] | "");
+  copyText(a.advice, sizeof(a.advice), o["advice"] | "");
+  a.agoS    = o["agoS"] | 0;
+  a.latched = o["latched"] | false;
+}
+
+// GET /api/alerts. A machine without it (older firmware) just shows no alerts.
+static void pollAlerts() {
+  String body;
+  if (!httpGet("/api/alerts", body)) return;
+  DynamicJsonDocument doc(8192);
+  if (deserializeJson(doc, body)) return;
+
+  static MachineAlerts a;                       // large: kept off the task's stack
+  a = MachineAlerts();
+  a.lastId = doc["lastId"] | 0;
+  for (JsonObject o : doc["active"].as<JsonArray>()) {
+    if (a.activeCount >= 9) break;
+    readAlert(o, a.active[a.activeCount++]);
+  }
+  for (JsonObject o : doc["events"].as<JsonArray>()) {
+    if (a.eventCount >= 8) break;
+    readAlert(o, a.events[a.eventCount++]);
+  }
+  lock();
+  a.seq = g_alerts.seq + 1;
+  g_alerts = a;
+  unlock();
+}
+
 // --------------------------------------------------------------- config ----
 static void loadConfig() {
   String body;
-  if (!httpGet("/getConfig", body)) return;
-  DynamicJsonDocument doc(1024);
+  if (!httpGet("/api/config", body)) return;
+  DynamicJsonDocument doc(1536);
   if (deserializeJson(doc, body)) return;
 
-  // If a key is missing from the file, fall back to the machine's live value
+  // If a key is missing, fall back to the machine's live value
   // (never 0, which would otherwise be saved back and stop every shot at once).
   lock();
   float liveSetpoint = (float)g_data.setpoint;
@@ -122,52 +168,45 @@ static void loadConfig() {
   unlock();
 
   MachineConfig c;
-  c.Kp            = doc["Kp"] | 0.0f;
-  c.Ki            = doc["Ki"] | 0.0f;
-  c.Kd            = doc["Kd"] | 0.0f;
-  c.offset        = doc["offset"] | 0.0f;
-  c.steamSetpoint = doc["steamSetpoint"] | 0.0f;
-  c.weightOffset  = doc["weightOffset"] | 0.0f;
-  c.PIDonly       = doc["PIDonly"] | false;
-  c.setpoint      = doc["setpoint"] | liveSetpoint;
-  c.targetWeight  = doc["targetWeight"] | liveTarget;
+  c.Kp            = doc["pidKp"] | 0.0f;
+  c.Ki            = doc["pidKi"] | 0.0f;
+  c.Kd            = doc["pidKd"] | 0.0f;
+  c.offset        = doc["tempOffsetC"] | 0.0f;
+  c.steamSetpoint = doc["steamTempC"] | 0.0f;
+  c.weightOffset  = doc["weightOffsetG"] | 0.0f;
+  c.PIDonly       = doc["pidOnly"] | false;
+  c.setpoint      = doc["brewTempC"] | liveSetpoint;
+  c.targetWeight  = doc["targetWeightG"] | liveTarget;
   c.loaded        = true;
 
   lock();
   c.version = g_cfg.version + 1;
   g_cfg = c;
-  g_cfgRaw = body;
   unlock();
 }
 
+// POST /api/config with only the settings the screen edits. The machine keeps
+// everything else (the Wi-Fi details never pass through the screen).
 static void saveConfig() {
-  String raw;
   MachineConfig c;
   lock();
-  raw = g_cfgRaw;
   c = g_cfgToSave;
   unlock();
 
-  if (raw.length() == 0) { g_saveStatus = 3; return; }
-
-  // The machine replaces the whole file, so start from what it gave us
-  // (keeps ssid / password / anything we don't edit) and change our fields.
-  DynamicJsonDocument doc(1024);
-  if (deserializeJson(doc, raw)) { g_saveStatus = 3; return; }
-
-  doc["Kp"]            = c.Kp;
-  doc["Ki"]            = c.Ki;
-  doc["Kd"]            = c.Kd;
-  doc["offset"]        = c.offset;
-  doc["steamSetpoint"] = c.steamSetpoint;
-  doc["weightOffset"]  = c.weightOffset;
-  doc["PIDonly"]       = c.PIDonly;
-  doc["setpoint"]      = (int)lroundf(c.setpoint);       // default brew temp
-  doc["targetWeight"]  = (int)lroundf(c.targetWeight);   // default brew weight
+  DynamicJsonDocument doc(512);
+  doc["pidKp"]         = c.Kp;
+  doc["pidKi"]         = c.Ki;
+  doc["pidKd"]         = c.Kd;
+  doc["tempOffsetC"]   = c.offset;
+  doc["steamTempC"]    = c.steamSetpoint;
+  doc["weightOffsetG"] = c.weightOffset;
+  doc["pidOnly"]       = c.PIDonly;
+  doc["brewTempC"]     = (int)lroundf(c.setpoint);       // default brew temp
+  doc["targetWeightG"] = (int)lroundf(c.targetWeight);   // default brew weight
 
   String out;
   serializeJson(doc, out);
-  bool ok = httpPostJson("/saveConfig", out);
+  bool ok = httpPostJson("/api/config", out);
   g_saveStatus = ok ? 2 : 3;
   if (ok) loadConfig();                         // refresh our copy
 }
@@ -199,17 +238,19 @@ static void processCommands() {
   Cmd c;
   bool any = false;
   while (xQueueReceive(g_cmdQ, &c, 0) == pdTRUE) {
-    char path[64];
-    snprintf(path, sizeof(path), "/adjust?var=%s&val=%d", c.var, c.val);
-    String body;
-    httpGet(String(path), body);
+    DynamicJsonDocument doc(128);
+    if (c.kind == CMD_ADJUST) { doc["parameter"] = c.name; doc["delta"] = c.delta; }
+    else                      { doc["command"] = c.name; }
+    String json;
+    serializeJson(doc, json);
+    httpPostJson(c.kind == CMD_ADJUST ? "/api/adjust" : "/api/command", json);
     any = true;
   }
   if (any) pollValues();                        // show the result straight away
 }
 
 static void netTask(void*) {
-  uint32_t lastPoll = 0;
+  uint32_t lastPoll = 0, lastAlerts = 0;
   int fails = 0;
   for (;;) {
     if (g_paused) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
@@ -249,6 +290,11 @@ static void netTask(void*) {
         }
       }
     }
+
+    if (g_link == NET_ONLINE && millis() - lastAlerts >= ALERTS_POLL_MS) {
+      lastAlerts = millis();
+      pollAlerts();
+    }
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
@@ -268,12 +314,24 @@ bool net_get_data(MachineData& out) {
   return out.online;
 }
 
-void net_send_adjust(const char* var, int val) {
+static void queueCmd(uint8_t kind, const char* name, int delta) {
   Cmd c;
-  strncpy(c.var, var, sizeof(c.var) - 1);
-  c.var[sizeof(c.var) - 1] = 0;
-  c.val = val;
+  c.kind = kind;
+  strncpy(c.name, name, sizeof(c.name) - 1);
+  c.name[sizeof(c.name) - 1] = 0;
+  c.delta = delta;
   xQueueSend(g_cmdQ, &c, 0);                    // drops if the queue is full
+}
+
+void net_send_adjust(const char* parameter, int delta) { queueCmd(CMD_ADJUST, parameter, delta); }
+void net_send_command(const char* command)             { queueCmd(CMD_COMMAND, command, 0); }
+
+bool net_get_alerts(MachineAlerts& out, uint32_t lastSeq) {
+  lock();
+  bool newer = g_alerts.seq != lastSeq;
+  if (newer) out = g_alerts;
+  unlock();
+  return newer;
 }
 
 void net_request_config_load() { g_cfgLoadRequested = true; }

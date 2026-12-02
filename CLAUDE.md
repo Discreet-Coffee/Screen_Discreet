@@ -21,9 +21,9 @@ professional embedded developer, so explain things in plain English).
 This project is separate from the machine firmware (`../Discreet_V2.0/`, its own repo).
 - Only change this code when Skorch asks for screen work.
 - Never copy files between the two projects, and never share libraries.
-- The screen talks to the machine only through the machine's web addresses. It still
-  uses the OLD addresses (`/getValues`, `/adjust?var=&val=`, `/getConfig`, ...). The
-  machine keeps them in `web_legacy.cpp` until the screen moves to the `/api/...` ones.
+- The screen talks to the machine only through the machine's standard `/api/...` addresses
+  (since 2026-12-02): `/api/status`, `/api/alerts`, `/api/adjust`, `/api/command` and
+  `/api/config` (see `screen_discreet_net.h`). It never sends or receives the Wi-Fi details.
 
 ## Secrets
 
@@ -31,8 +31,14 @@ Wi-Fi details are in `screen_discreet_wifi_secrets.h`, which `.gitignore` keeps 
 Never put a real name or password in any other file. `screen_discreet_wifi_secrets_example.h`
 holds placeholders. If that file is ever renamed, update `.gitignore` first.
 
-## Open work (from the machine side)
+## Alerts
 
-Move to POST requests and the `/api/...` addresses, add a load cell calibrate screen,
-and match the screen's limits to `/api/limits` (the screen currently allows Kp to 500,
+The screen pops up the machine's errors (OK button, then a red banner while active) and
+shows heads-ups and good news for 3 s, plus its own "No Wi-Fi" and "Machine not found"
+(after 5 s). Same rules as the machine's web page (`alerts.js`). Code: the alerts section
+of `screen_discreet_ui.cpp`.
+
+## Open work
+
+Add a load cell calibrate screen, and match the screen's limits to `/api/limits` (the screen currently allows Kp to 500,
 steam to 170, offset to -30 and weight offset to 20, wider than the machine accepts).
