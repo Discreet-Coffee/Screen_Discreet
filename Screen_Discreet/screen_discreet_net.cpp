@@ -358,8 +358,9 @@ int  net_link_state()        { return g_link; }
 void net_info(char* buf, size_t n) {
   String me = WiFi.localIP().toString();
   String mc = g_haveIp ? g_ip.toString() : String("not found");
-  snprintf(buf, n, "Screen %s   Machine %s   Signal %d dBm",
-           me.c_str(), mc.c_str(), (int)WiFi.RSSI());
+  // the build stamp shows which screen firmware is running
+  snprintf(buf, n, "Screen %s   Machine %s   Signal %d dBm   Built %s %s",
+           me.c_str(), mc.c_str(), (int)WiFi.RSSI(), __DATE__, __TIME__);
 }
 
 void net_pause(bool p) { g_paused = p; }
