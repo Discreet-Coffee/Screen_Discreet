@@ -5,13 +5,13 @@ professional embedded developer, so explain things in plain English).
 
 - Board: **Waveshare ESP32-S3 Touch LCD 7B** (1024 x 600), LVGL 8.4.
 - Build: ESP32 Arduino core **3.3.12** (not the machine's 2.0.17).
-- Libraries: `../screen_libraries/` only (LVGL 8.4.0 + `lv_conf.h`, ArduinoJson 7.4.3,
-  Screen Libs from Waveshare). Never use `../discreet_libraries/`.
+- Libraries: `../../libraries/screen_libraries/` (in the workspace, outside git) only (LVGL 8.4.0 + `lv_conf.h`, ArduinoJson 7.4.3,
+  Screen Libs from Waveshare). Never use `../../libraries/discreet_libraries/`.
 - Git: its own repository, https://github.com/Discreet-Coffee/Screen_Discreet
 
 ## Ring fence
 
-This project is separate from the machine firmware in `../Discreet_V2.0/`.
+This project is separate from the machine firmware (`../Discreet_V2.0/`, its own repo).
 - Only change this code when Skorch asks for screen work.
 - Never copy files between the two projects, and never share libraries.
 - The screen talks to the machine only through the machine's web addresses. It still
