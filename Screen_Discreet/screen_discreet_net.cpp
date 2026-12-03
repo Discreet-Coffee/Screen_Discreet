@@ -111,6 +111,8 @@ static bool pollValues() {
   d.profileSteps     = prof["steps"] | 0;
   d.profileTargetBar = prof["targetBar"] | 0.0f;
   if (d.profileName[0]) d.targetweight = prof["stopAtWeightG"] | 0.0f;   // a profile's own stop weight
+  strncpy(d.machineBuilt, doc["built"] | "", sizeof(d.machineBuilt) - 1);
+  d.machineBuilt[sizeof(d.machineBuilt) - 1] = 0;
 
   d.online = true;
   lock();
@@ -159,6 +161,57 @@ static void pollAlerts() {
   a.seq = g_alerts.seq + 1;
   g_alerts = a;
   unlock();
+}
+
+// --------------------------------------------------------------- limits ----
+static MachineLimits g_limits;
+static bool          g_limitsLoaded = false;
+static uint32_t      g_limitsTriedAt = 0;
+
+static void readRange(JsonArray arr, const char* key, Range& r) {
+  for (JsonObject o : arr) {
+    if (strcmp(o["key"] | "", key) != 0) continue;
+    if (o["min"].is<float>() && o["max"].is<float>() && (float)o["min"] < (float)o["max"]) {
+      r.mn = o["min"]; r.mx = o["max"];
+    }
+    return;
+  }
+}
+
+static void loadLimits() {
+  String body;
+  if (!httpGet("/api/limits", body)) return;
+  DynamicJsonDocument doc(4096);
+  if (deserializeJson(doc, body)) return;
+  MachineLimits l;                                 // starts as the built-in values
+  JsonArray s = doc["settings"], live = doc["live"];
+  readRange(s, "pidKp", l.Kp);            readRange(s, "pidKi", l.Ki);
+  readRange(s, "pidKd", l.Kd);            readRange(s, "tempOffsetC", l.tempOffset);
+  readRange(s, "weightOffsetG", l.weightOffset);
+  readRange(s, "brewTempC", l.brewTemp);  readRange(s, "steamTempC", l.steamTemp);
+  readRange(s, "targetWeightG", l.brewWeight);
+  readRange(live, "extractionPressureBar", l.extraction);
+  readRange(live, "preinfusionS", l.preinfusion);
+  readRange(live, "preinfusionPressureBar", l.preinfPressure);
+  readRange(live, "bloomS", l.bloom);
+  JsonObject adj = doc["brewTempAdjust"];
+  if (adj["min"].is<float>() && adj["max"].is<float>() && (float)adj["min"] < (float)adj["max"]) {
+    l.brewTempAdjust.mn = adj["min"]; l.brewTempAdjust.mx = adj["max"];
+  }
+  if (doc["profile"]["maxWeightG"].is<float>()) l.profileMaxWeightG = doc["profile"]["maxWeightG"];
+  lock();
+  l.version = g_limits.version + 1;
+  g_limits = l;
+  unlock();
+  g_limitsLoaded = true;
+}
+
+bool net_get_limits(MachineLimits& out, uint32_t lastVersion) {
+  lock();
+  const bool newer = g_limits.version != lastVersion;
+  if (newer) out = g_limits;
+  unlock();
+  return newer;
 }
 
 // --------------------------------------------------------------- config ----
@@ -379,6 +432,53 @@ static void processProfiles() {
   if (g_profListReq) { g_profListReq = false; loadProfileList(); }
 }
 
+// ------------------------------------------------- load cell calibration ----
+static volatile bool g_calStartReq = false;
+static float         g_calKnownG = 400;
+static volatile int  g_calState = CAL_IDLE;
+static char          g_calMessage[96] = "";
+static uint32_t      g_calLastPoll = 0, g_calStartedAt = 0;
+
+static void setCal(int state, const char* message) {
+  lock();
+  g_calState = state;
+  snprintf(g_calMessage, sizeof(g_calMessage), "%s", message);
+  unlock();
+}
+
+static void processCalibration() {
+  if (g_calStartReq) {
+    g_calStartReq = false;
+    DynamicJsonDocument doc(64);
+    doc["knownWeightG"] = g_calKnownG;
+    String json, body;
+    serializeJson(doc, json);
+    const int code = httpRequest("POST", "/api/calibrate", &json, &body);
+    if (code == 202) {
+      g_calStartedAt = g_calLastPoll = millis();
+      return;                                    // running: polled below
+    }
+    DynamicJsonDocument r(256);
+    const char* why = (deserializeJson(r, body) == DeserializationError::Ok) ? (r["error"] | "") : "";
+    setCal(CAL_FAILED, why[0] ? why : "the machine did not answer");
+    return;
+  }
+  if (g_calState != CAL_RUNNING || millis() - g_calLastPoll < 300) return;
+  g_calLastPoll = millis();
+  String body;
+  if (httpRequest("GET", "/api/calibration", nullptr, &body) != 200) {
+    if (millis() - g_calStartedAt > 10000) setCal(CAL_FAILED, "no answer from the machine");
+    return;
+  }
+  DynamicJsonDocument r(256);
+  if (deserializeJson(r, body)) return;
+  const char* state = r["state"] | "";
+  const char* message = r["message"] | "";
+  if (strcmp(state, "done") == 0)        setCal(CAL_DONE, message);
+  else if (strcmp(state, "failed") == 0) setCal(CAL_FAILED, message);
+  else if (millis() - g_calStartedAt > 10000) setCal(CAL_FAILED, "took too long");
+}
+
 // ----------------------------------------------------------- connection ----
 static void wifiEnsure() {
   if (WiFi.status() == WL_CONNECTED) return;
@@ -441,7 +541,9 @@ static void netTask(void*) {
 
     processCommands();
     processProfiles();
+    processCalibration();
 
+    if (!g_limitsLoaded && millis() - g_limitsTriedAt > 5000) { g_limitsTriedAt = millis(); loadLimits(); }
     if (g_cfgLoadRequested) { g_cfgLoadRequested = false; loadConfig(); }
     if (g_saveRequested)    { g_saveRequested = false; saveConfig(); }
 
@@ -524,12 +626,25 @@ int  net_save_status()       { return g_saveStatus; }
 void net_clear_save_status() { g_saveStatus = 0; }
 int  net_link_state()        { return g_link; }
 
+// "Dec  3 2026 13:03:54" -> "Dec 3 13:03" ("?" if it is not in that form)
+static void shortBuild(const char* in, char* out, size_t n) {
+  char mon[4] = "", hm[6] = "";
+  int day = 0, year = 0;
+  if (sscanf(in, "%3s %d %d %5s", mon, &day, &year, hm) == 4) snprintf(out, n, "%s %d %s", mon, day, hm);
+  else snprintf(out, n, "?");
+}
+
 void net_info(char* buf, size_t n) {
   String me = WiFi.localIP().toString();
   String mc = g_haveIp ? g_ip.toString() : String("not found");
-  // the build stamp shows which screen firmware is running
-  snprintf(buf, n, "Screen %s   Machine %s   Signal %d dBm   Built %s %s",
-           me.c_str(), mc.c_str(), (int)WiFi.RSSI(), __DATE__, __TIME__);
+  // which firmware each one is running: when it was built
+  char screenBuilt[24], machineBuilt[24];
+  shortBuild(__DATE__ " " __TIME__, screenBuilt, sizeof(screenBuilt));
+  lock();
+  shortBuild(g_data.machineBuilt, machineBuilt, sizeof(machineBuilt));
+  unlock();
+  snprintf(buf, n, "Screen %s   Machine %s   %d dBm      Built: screen %s, machine %s",
+           me.c_str(), mc.c_str(), (int)WiFi.RSSI(), screenBuilt, machineBuilt);
 }
 
 void net_pause(bool p) { g_paused = p; }
@@ -586,3 +701,18 @@ int net_profile_status(char* message, size_t n) {
 }
 
 void net_clear_profile_status() { lock(); g_profStatus = PROF_IDLE; g_profMessage[0] = 0; unlock(); }
+
+// ---- load cell calibration ----
+void net_start_calibration(float knownWeightG) {
+  g_calKnownG = knownWeightG;
+  setCal(CAL_RUNNING, "Calibrating... keep the scale still");
+  g_calStartReq = true;
+}
+
+int net_calibration_status(char* message, size_t n) {
+  lock();
+  int s = g_calState;
+  if (message && n) { strncpy(message, g_calMessage, n - 1); message[n - 1] = 0; }
+  unlock();
+  return s;
+}

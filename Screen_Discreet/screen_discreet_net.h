@@ -28,6 +28,7 @@ struct MachineData {
   char     profileName[41] = "";
   int      profileStep = 0, profileSteps = 0;
   float    profileTargetBar = 0;
+  char     machineBuilt[24] = "";    // when the machine firmware was compiled ("Dec  3 2026 13:03:54")
 };
 
 struct MachineConfig {
@@ -122,3 +123,26 @@ void net_save_config(const MachineConfig& cfg);     // POST /api/config (the scr
 int  net_save_status();                             // 0 idle, 1 saving, 2 ok, 3 failed
 void net_clear_save_status();
 void net_info(char* buf, size_t n);                 // short text: IPs and signal
+
+// ---- load cell calibration (/api/calibrate, /api/calibration) ----
+// Tare the empty scale first (net_send_command("tare")), put the known weight on,
+// then start. The machine averages its readings, checks they are steady, and saves.
+enum { CAL_IDLE = 0, CAL_RUNNING = 1, CAL_DONE = 2, CAL_FAILED = 3 };
+void net_start_calibration(float knownWeightG);
+int  net_calibration_status(char* message, size_t n);   // CAL_..., and the machine's message
+
+// ---- limits (/api/limits) ----
+// The machine's own limits, so the screen never offers a value it would refuse.
+// Read once when the machine is found; until then (or if it never answers) the
+// values below, which are the machine's as of 2026-12-03, are used.
+struct Range { float mn, mx; };
+struct MachineLimits {
+  uint32_t version = 0;                 // 0 = still the built-in values
+  Range Kp{0, 500}, Ki{0, 200}, Kd{0, 200};
+  Range tempOffset{0, 15}, weightOffset{0, 10};
+  Range brewTemp{0, 100}, steamTemp{120, 150}, brewWeight{0, 100};
+  Range brewTempAdjust{10, 96};         // the +/- buttons
+  Range extraction{3, 13}, preinfusion{0, 20}, preinfPressure{1, 9}, bloom{0, 20};
+  float profileMaxWeightG = 100;        // stop weight and "until weight"
+};
+bool net_get_limits(MachineLimits& out, uint32_t lastVersion);   // true (and filled) if newer

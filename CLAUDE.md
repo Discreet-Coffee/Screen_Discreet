@@ -9,7 +9,9 @@ professional embedded developer, so explain things in plain English).
   `esp32-XIP-3.1.1:esp32:esp32s3:FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=opi,CDCOnBoot=cdc,FlashMode=qio`
   Compile with arduino-cli using a config whose `user` folder is empty, plus
   `--libraries <workspace>/libraries/screen_libraries`, so only the screen's libraries are seen.
-  A full build takes about 4 minutes (LVGL).
+  A full build takes about 4 minutes (LVGL). Always build with `--clean` before flashing: the
+  "Built" stamp on the Defaults/Tuning info line comes from `__DATE__`/`__TIME__` and only
+  updates when its file is recompiled.
 - File names: every file in the sketch starts with `screen_discreet_` (except the `.ino`,
   which must match its folder), so they are never confused with the machine's files.
 - Libraries: `../../libraries/screen_libraries/` (in the workspace, outside git) only (LVGL 8.4.0 + `lv_conf.h`, ArduinoJson 7.4.3,

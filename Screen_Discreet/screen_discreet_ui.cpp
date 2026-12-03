@@ -600,8 +600,9 @@ static void build_brew_page(lv_obj_t *page) {
 
 // ------------------------------------------------------- controls page -----
 static AdjSpec g_adj[N_CTL][2];
-static const float g_ctlMin[N_CTL] = {80, 3, 0, 1, 0, 0};
-static const float g_ctlMax[N_CTL] = {100, 13, 20, 9, 20, 60};
+// dial ranges; replaced by the machine's limits (apply_limits) once they are read
+static float g_ctlMin[N_CTL] = {10, 3, 0, 1, 0, 0};
+static float g_ctlMax[N_CTL] = {96, 13, 20, 9, 20, 100};
 
 static void build_controls_page(lv_obj_t *page) {
   struct Tile { const char *title; const char *var; };
@@ -709,16 +710,32 @@ struct FieldInfo {
   int   decimals;
   float ringMin, ringMax;      // value shown as empty / full on the dial ring
 };
-static const FieldInfo g_fi[N_FIELDS] = {
-  {"PID Kp  proportional",  1.0f,   0.0f, 500.0f, 0,   0.0f, 200.0f},
-  {"PID Ki  integral",      0.1f,   0.0f,  50.0f, 1,   0.0f,  10.0f},
-  {"PID Kd  derivative",    1.0f,   0.0f, 500.0f, 0,   0.0f, 100.0f},
-  {"TEMP OFFSET " DEG "C",  1.0f, -30.0f,  50.0f, 0, -10.0f,  30.0f},
-  {"WEIGHT OFFSET  g",      1.0f,   0.0f,  20.0f, 0,   0.0f,  20.0f},
-  {"BREW TEMP " DEG "C",    1.0f,  70.0f,  96.0f, 0,  80.0f, 100.0f},
-  {"STEAM TEMP " DEG "C",   1.0f, 100.0f, 170.0f, 0, 100.0f, 170.0f},
-  {"BREW WEIGHT  g",        1.0f,   0.0f, 100.0f, 0,   0.0f,  60.0f},
+// edit limits and dial ranges: the machine's limits as of 2026-12-03, replaced by
+// what the machine reports (apply_limits) once they are read
+static FieldInfo g_fi[N_FIELDS] = {
+  {"PID Kp  proportional",  1.0f,   0.0f, 500.0f, 0,   0.0f, 500.0f},
+  {"PID Ki  integral",      0.1f,   0.0f, 200.0f, 1,   0.0f, 200.0f},
+  {"PID Kd  derivative",    1.0f,   0.0f, 200.0f, 0,   0.0f, 200.0f},
+  {"TEMP OFFSET " DEG "C",  1.0f,   0.0f,  15.0f, 0,   0.0f,  15.0f},
+  {"WEIGHT OFFSET  g",      1.0f,   0.0f,  10.0f, 0,   0.0f,  10.0f},
+  {"BREW TEMP " DEG "C",    1.0f,   0.0f, 100.0f, 0,   0.0f, 100.0f},
+  {"STEAM TEMP " DEG "C",   1.0f, 120.0f, 150.0f, 0, 120.0f, 150.0f},
+  {"BREW WEIGHT  g",        1.0f,   0.0f, 100.0f, 0,   0.0f, 100.0f},
 };
+static MachineLimits g_lim;              // starts as the built-in values
+
+static void apply_limits() {
+  if (!net_get_limits(g_lim, g_lim.version)) return;
+  const Range r[N_FIELDS] = {g_lim.Kp, g_lim.Ki, g_lim.Kd, g_lim.tempOffset, g_lim.weightOffset,
+                             g_lim.brewTemp, g_lim.steamTemp, g_lim.brewWeight};
+  for (int i = 0; i < N_FIELDS; i++) {
+    g_fi[i].mn = g_fi[i].ringMin = r[i].mn;
+    g_fi[i].mx = g_fi[i].ringMax = r[i].mx;
+  }
+  const Range c[N_CTL] = {g_lim.brewTempAdjust, g_lim.extraction, g_lim.preinfusion,
+                          g_lim.preinfPressure, g_lim.bloom, g_lim.brewWeight};
+  for (int i = 0; i < N_CTL; i++) { g_ctlMin[i] = c[i].mn; g_ctlMax[i] = c[i].mx; }
+}
 
 struct FieldSpec { int idx; int dir; };
 static FieldSpec g_fspec[N_FIELDS][2];
@@ -885,13 +902,72 @@ static void mk_tuning_card(lv_obj_t *page, int slot) {
   mk_btn(c, "OPEN TUNING", 14, 136, 214, 80, C_BLUE, C_WHITE, FONT_M, open_tuning_cb, NULL);
 }
 
-// DEFAULTS:  Brew Temp - Steam Temp - Brew Weight - Tuning
-//            (blank)   - (blank)    - (blank)      - Save
+// "Scale calibration" (load cell): tare the empty scale, put 400 g on, calibrate.
+// The machine averages its readings, checks they are steady and saves the result.
+#define CAL_WEIGHT_G 400
+static lv_obj_t *g_calStatus = NULL;
+static bool      g_calWatching = false;
+
+static void cal_btn_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  if ((intptr_t)lv_event_get_user_data(e) == 0) {
+    net_send_command("tare");
+    g_calWatching = false;
+    lv_obj_set_style_text_color(g_calStatus, C_TEXT, 0);
+    set_text(g_calStatus, "Tared. Now put exactly 400 g on the scale.");
+  } else {
+    net_start_calibration(CAL_WEIGHT_G);
+    g_calWatching = true;
+  }
+}
+
+static void mk_calib_card(lv_obj_t *page, int slot) {
+  int x, y;
+  slot_pos(slot, &x, &y);
+  lv_obj_t *c = mk_card(page, x, y, 242 + 253, 236);       // two slots wide
+  lv_obj_t *t = mk_label(c, "SCALE CALIBRATION  (load cell)", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  lv_obj_t *s = mk_label(c, "1   Empty the scale, then tap TARE\n"
+                            "2   Put exactly 400 g on it (a mug of water)\n"
+                            "3   Wait 3 seconds, then tap CALIBRATE", FONT_XS, C_TEXT);
+  lv_obj_set_pos(s, 16, 42);
+  g_calStatus = mk_label(c, "", FONT_XS, C_DIM);
+  lv_label_set_long_mode(g_calStatus, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_calStatus, 460);
+  lv_obj_set_pos(g_calStatus, 16, 118);
+  mk_btn(c, "TARE", 14, 166, 150, 58, C_BLUE, C_WHITE, FONT_M, cal_btn_cb, (void *)(intptr_t)0);
+  mk_btn(c, "CALIBRATE", 176, 166, 200, 58, C_GREEN, C_WHITE, FONT_M, cal_btn_cb, (void *)(intptr_t)1);
+}
+
+// Each tick: show how the calibration is going.
+static void calib_tick() {
+  if (!g_calWatching || !g_calStatus) return;
+  char m[96];
+  const int st = net_calibration_status(m, sizeof(m));
+  if (st == CAL_RUNNING) {
+    lv_obj_set_style_text_color(g_calStatus, C_TEXT, 0);
+    set_text(g_calStatus, "Calibrating... keep the scale still");
+  } else if (st == CAL_DONE) {
+    lv_obj_set_style_text_color(g_calStatus, C_GREEN, 0);
+    set_text(g_calStatus, "Done. The scale is calibrated and the result is saved.");
+    g_calWatching = false;
+  } else if (st == CAL_FAILED) {
+    char b[128];
+    snprintf(b, sizeof(b), "Not calibrated: %s", m);
+    lv_obj_set_style_text_color(g_calStatus, C_RED, 0);
+    set_text(g_calStatus, b);
+    g_calWatching = false;
+  }
+}
+
+// DEFAULTS:  Brew Temp - Steam Temp  - Brew Weight - Tuning
+//            Scale calibration (2 wide) - (blank)  - Save
 static void build_defaults_page(lv_obj_t *page) {
   mk_field_tile(page, F_SETPOINT, 0);
   mk_field_tile(page, F_STEAM, 1);
   mk_field_tile(page, F_TWEIGHT, 2);
   mk_tuning_card(page, 3);
+  mk_calib_card(page, 4);
   mk_save_card(page, 7, 0);
   config_refresh_labels();
 }
@@ -1141,7 +1217,7 @@ static void update_tuning() {
   if (g_curPage == 2 || g_curPage == 3) {
     lv_obj_t *bar = g_lblInfoBar[g_curPage - 2];
     if (bar) {
-      char b[120];
+      char b[160];
       if (!g_tLoaded)      snprintf(b, sizeof(b), "Loading configuration from the machine...");
       else if (g_tDirty)   snprintf(b, sizeof(b), "Unsaved changes - press SAVE to write them to the machine.");
       else                 net_info(b, sizeof(b));
@@ -1499,7 +1575,7 @@ static void edit_temp_cb(lv_event_t *e) {
   lv_event_code_t code = lv_event_get_code(e);
   if (code != LV_EVENT_SHORT_CLICKED && code != LV_EVENT_LONG_PRESSED_REPEAT) return;
   const int d = (int)(intptr_t)lv_event_get_user_data(e);
-  g_edit.temperatureC = constrain(g_edit.temperatureC + d, 70.0f, 100.0f);
+  g_edit.temperatureC = constrain(g_edit.temperatureC + d, g_lim.brewTemp.mn, g_lim.brewTemp.mx);
   refresh_editor();
 }
 
@@ -1509,7 +1585,7 @@ static void edit_stop_cb(lv_event_t *e) {
   const int d = (int)(intptr_t)lv_event_get_user_data(e);
   float v = g_edit.stopAtWeightG + d;
   if (v < 1) v = 0;                               // below 1 g: no weight stop
-  g_edit.stopAtWeightG = constrain(v, 0.0f, 100.0f);
+  g_edit.stopAtWeightG = constrain(v, 0.0f, g_lim.profileMaxWeightG);
   refresh_editor();
 }
 
@@ -1593,7 +1669,7 @@ static void step_panel_cb(lv_event_t *e) {
     case SP_UBAR_UP:  s.untilPressureBar = s.untilPressureBar <= 0 ? (s.pumpOff ? 3.0f : s.pressureBar)
                                                                    : constrain(s.untilPressureBar + 0.5f, 0.5f, 12.0f); break;
     case SP_UG_DN:    s.untilWeightG = s.untilWeightG <= 1 ? 0 : s.untilWeightG - 1; break;
-    case SP_UG_UP:    s.untilWeightG = s.untilWeightG <= 0 ? 10.0f : constrain(s.untilWeightG + 1, 1.0f, 100.0f); break;
+    case SP_UG_UP:    s.untilWeightG = s.untilWeightG <= 0 ? 10.0f : constrain(s.untilWeightG + 1, 1.0f, g_lim.profileMaxWeightG); break;
     case SP_LEFT:
     case SP_RIGHT: {
       const int j = g_stepSel + (what == SP_LEFT ? -1 : 1);
@@ -2210,6 +2286,8 @@ static void ui_tick(lv_timer_t *t) {
   int link = net_link_state();
   alerts_tick(online, link);
   profiles_tick();
+  calib_tick();
+  apply_limits();
 
   // connection indicator and banner (red strip of the machine's active errors while online)
   if (online) {
