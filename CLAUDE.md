@@ -38,6 +38,18 @@ shows heads-ups and good news at the top for 3 s, plus its own "No Wi-Fi" and "M
 (after 5 s). Same rules as the machine's web page (`alerts.js`). Code: the alerts section
 of `screen_discreet_ui.cpp`.
 
+## Pressure profiles
+
+The Profiles tab lists the profiles on the machine (Classic first) with a graph of the
+chosen one, and Use / Edit / Copy / Delete, + New and From template. The editor (page 5,
+no tab: the Profiles tab stays lit and leads back, dropping unsaved changes) has the name
+(on-screen keyboard), temperature, stop weight, dump or ramp down, the graph and a row
+of step cards; tapping a card opens the step panel. The machine checks every profile it
+is sent (its profile.h) and the screen shows its reason if it refuses one. The Brew
+page's profile line opens the Profiles tab, and the Controls tiles a profile sets are
+greyed out. Code: the "pressure profiles" section of `screen_discreet_ui.cpp`, and the
+profile calls in `screen_discreet_net.cpp`.
+
 ## Open work
 
 Add a load cell calibrate screen, and match the screen's limits to `/api/limits` (the screen currently allows Kp to 500,

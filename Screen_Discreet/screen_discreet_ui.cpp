@@ -113,6 +113,18 @@ LV_IMG_DECLARE(logo);
   #define FONT_S LV_FONT_DEFAULT
 #endif
 
+// smaller text for graph scales and notes
+#if LV_FONT_MONTSERRAT_14
+  #define FONT_XS (&lv_font_montserrat_14)
+#else
+  #define FONT_XS FONT_S
+#endif
+#if LV_FONT_MONTSERRAT_12
+  #define FONT_XXS (&lv_font_montserrat_12)
+#else
+  #define FONT_XXS FONT_XS
+#endif
+
 #define DEG "\xC2\xB0"     // degree sign in UTF-8
 
 // Temperature on the live graph: this window of degrees fills the graph height.
@@ -127,16 +139,16 @@ LV_IMG_DECLARE(logo);
 #define SCR_H      600
 #define BAR_H      64
 #define PAGE_H     (SCR_H - BAR_H)
-#define N_PAGES    5
+#define N_PAGES    6
 #define N_TABS     4
-enum { PAGE_BREW = 0, PAGE_CONTROLS = 1, PAGE_DEFAULTS = 2, PAGE_TUNING = 3, PAGE_PROFILES = 4 };
+enum { PAGE_BREW = 0, PAGE_CONTROLS = 1, PAGE_DEFAULTS = 2, PAGE_TUNING = 3, PAGE_PROFILES = 4, PAGE_EDITOR = 5 };
 // which page each tab opens (Tuning has no tab: it is opened from Defaults)
 static const int g_tabPage[N_TABS] = {PAGE_BREW, PAGE_CONTROLS, PAGE_DEFAULTS, PAGE_PROFILES};
 
 // ------------------------------------------------------------- widgets -----
 static lv_obj_t *g_pages[N_PAGES];
 static lv_obj_t *g_tabs[N_TABS];
-static bool      g_pageBuilt[N_PAGES] = {false, false, false, false, false};
+static bool      g_pageBuilt[N_PAGES] = {false, false, false, false, false, false};
 static int       g_curPage = 0;
 
 static lv_obj_t *g_dot, *g_lblConn, *g_banner, *g_bannerLbl;
@@ -157,6 +169,9 @@ static bool      g_paused = false;
 #define N_CTL 6
 static lv_obj_t *g_ctlVal[N_CTL];
 static lv_obj_t *g_ctlArc[N_CTL];
+static lv_obj_t *g_ctlCard[N_CTL];            // to grey out the tiles a pressure profile sets
+static lv_obj_t *g_ctlBtn[N_CTL][2];
+static lv_obj_t *g_ctlProfCard = NULL, *g_ctlProfName = NULL;   // slot 8: "Profile in use"
 static lv_obj_t *g_lblMode, *g_btnBrew2, *g_btnSteam2;
 
 // Config pages (Defaults + Tuning share one working copy and one Save)
@@ -197,6 +212,10 @@ static void build_brew_page(lv_obj_t *page);
 static void build_controls_page(lv_obj_t *page);
 static void build_defaults_page(lv_obj_t *page);
 static void build_tuning_page(lv_obj_t *page);
+static void build_profiles_page(lv_obj_t *page);
+static void build_editor_page(lv_obj_t *page);
+static void profiles_on_show();
+static void fmt_bar(char *b, size_t n, float v);
 
 // ------------------------------------------------------------- helpers -----
 static void set_text(lv_obj_t *l, const char *s) {
@@ -358,7 +377,8 @@ static void show_page(int idx) {
     else if (idx == 1) build_controls_page(g_pages[1]);
     else if (idx == 2) build_defaults_page(g_pages[2]);
     else if (idx == 3) build_tuning_page(g_pages[3]);
-    // PAGE_PROFILES: nothing on it yet
+    else if (idx == PAGE_PROFILES) build_profiles_page(g_pages[PAGE_PROFILES]);
+    else if (idx == PAGE_EDITOR) build_editor_page(g_pages[PAGE_EDITOR]);
   }
 
   for (int i = 0; i < N_PAGES; i++) {
@@ -366,18 +386,24 @@ static void show_page(int idx) {
     else          lv_obj_add_flag(g_pages[i], LV_OBJ_FLAG_HIDDEN);
   }
   // the tab for this page is lit; Tuning lights Defaults, the page it is opened from
-  const int tabPage = (idx == PAGE_TUNING) ? PAGE_DEFAULTS : idx;
+  const int tabPage = (idx == PAGE_TUNING) ? PAGE_DEFAULTS : (idx == PAGE_EDITOR) ? PAGE_PROFILES : idx;
   for (int i = 0; i < N_TABS; i++) {
     bool on = (g_tabPage[i] == tabPage);
     lv_obj_set_style_bg_color(g_tabs[i], on ? C_BLUE : C_BTN, 0);
     lv_obj_set_style_text_color(btn_label(g_tabs[i]), on ? C_WHITE : C_TEXT, 0);
   }
   if ((idx == 2 || idx == 3) && !g_tDirty) net_request_config_load();
+  if (idx == PAGE_PROFILES) profiles_on_show();
 }
 
 static void tab_cb(lv_event_t *e) {
   if (lv_event_get_code(e) == LV_EVENT_CLICKED)
     show_page((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+// the Brew page's profile line
+static void open_profiles_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) show_page(PAGE_PROFILES);
 }
 
 static void meter_label_cb(lv_event_t *e) {
@@ -556,6 +582,13 @@ static void build_brew_page(lv_obj_t *page) {
     g_lblInfo[i] = mk_label(c5, "-", FONT_S, C_TEXT);
     lv_obj_set_pos(g_lblInfo[i], 16, 120 + i * 21);
   }
+  // the profile line: tap it to open the Profiles page
+  lv_label_set_long_mode(g_lblInfo[3], LV_LABEL_LONG_DOT);
+  lv_obj_set_width(g_lblInfo[3], 182);
+  lv_obj_set_style_text_color(g_lblInfo[3], C_BLUE, 0);
+  lv_obj_add_flag(g_lblInfo[3], LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_ext_click_area(g_lblInfo[3], 10);
+  lv_obj_add_event_cb(g_lblInfo[3], open_profiles_cb, LV_EVENT_CLICKED, NULL);
 
   lv_obj_t *c6 = mk_card(page, 740, 312, 274, 214);
   g_btnTare = mk_btn(c6, "TARE", 12, 12, 250, 66, C_BLUE, C_WHITE, FONT_L, tare_cb, NULL);
@@ -594,8 +627,9 @@ static void build_controls_page(lv_obj_t *page) {
 
       g_adj[i][0] = {tiles[i].var, -1};
       g_adj[i][1] = {tiles[i].var, +1};
-      mk_btn(c, LV_SYMBOL_MINUS, 14, 176, 100, 58, C_BTN, C_TEXT, FONT_L, adj_cb, &g_adj[i][0]);
-      mk_btn(c, LV_SYMBOL_PLUS, 128, 176, 100, 58, C_BLUE, C_WHITE, FONT_L, adj_cb, &g_adj[i][1]);
+      g_ctlCard[i] = c;
+      g_ctlBtn[i][0] = mk_btn(c, LV_SYMBOL_MINUS, 14, 176, 100, 58, C_BTN, C_TEXT, FONT_L, adj_cb, &g_adj[i][0]);
+      g_ctlBtn[i][1] = mk_btn(c, LV_SYMBOL_PLUS, 128, 176, 100, 58, C_BLUE, C_WHITE, FONT_L, adj_cb, &g_adj[i][1]);
     } else {
       lv_obj_t *t = mk_label(c, "MODE", FONT_S, C_DIM);
       lv_obj_set_pos(t, 16, 12);
@@ -607,6 +641,19 @@ static void build_controls_page(lv_obj_t *page) {
       g_btnSteam2 = mk_btn(c, "STEAM", 128, 176, 100, 58, C_BTN, C_TEXT, FONT_M, steam_cb, NULL);
     }
   }
+
+  // the last slot: shown while a pressure profile is in use (its tiles are greyed out)
+  g_ctlProfCard = mk_card(page, 8 + 3 * 253, 8 + 252, 242, 244);
+  lv_obj_t *t = mk_label(g_ctlProfCard, "PROFILE IN USE", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  g_ctlProfName = mk_label(g_ctlProfCard, "", FONT_M, C_TEXT);
+  lv_label_set_long_mode(g_ctlProfName, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_ctlProfName, 210);
+  lv_obj_set_pos(g_ctlProfName, 16, 44);
+  lv_obj_t *u = mk_label(g_ctlProfCard, "It sets the greyed-out\ntiles. Brew temp still\nnudges it.", FONT_XS, C_DIM);
+  lv_obj_set_pos(u, 16, 96);
+  mk_btn(g_ctlProfCard, "PROFILES", 14, 176, 214, 58, C_BLUE, C_WHITE, FONT_M, open_profiles_cb, NULL);
+  lv_obj_add_flag(g_ctlProfCard, LV_OBJ_FLAG_HIDDEN);
 }
 
 // ------------------------------------------------------ graph time setting ----
@@ -981,14 +1028,33 @@ static void update_brew(const MachineData &d, bool shotActive) {
     snprintf(b, sizeof(b), "Pump power %d", d.pumppower);
     set_text(g_lblPump, b);
 
-    snprintf(b, sizeof(b), "Pre-inf  %ds @ %.0f bar", d.preinftime, (double)d.prepressure);
-    set_text(g_lblInfo[0], b);
-    snprintf(b, sizeof(b), "Bloom    %d s", d.bloomtime);
-    set_text(g_lblInfo[1], b);
-    snprintf(b, sizeof(b), "Pressure %d bar", d.pressuresetpoint);
-    set_text(g_lblInfo[2], b);
-    snprintf(b, sizeof(b), "Profile ", "Pre-Inf");
-    set_text(g_lblInfo[3], b);
+    if (d.profileName[0] == 0) {                     // Classic: its settings
+      snprintf(b, sizeof(b), "Pre-inf  %ds @ %.0f bar", d.preinftime, (double)d.prepressure);
+      set_text(g_lblInfo[0], b);
+      snprintf(b, sizeof(b), "Bloom    %d s", d.bloomtime);
+      set_text(g_lblInfo[1], b);
+      snprintf(b, sizeof(b), "Pressure %d bar", d.pressuresetpoint);
+      set_text(g_lblInfo[2], b);
+      set_text(g_lblInfo[3], "Profile  Classic");
+    } else {                                         // a pressure profile
+      set_text(g_lblInfo[0], "Pressure profile");
+      if (d.profileStep > 0) {
+        snprintf(b, sizeof(b), "Step %d of %d", d.profileStep, d.profileSteps);
+        set_text(g_lblInfo[1], b);
+        char bar[8];
+        fmt_bar(bar, sizeof(bar), d.profileTargetBar);
+        snprintf(b, sizeof(b), d.profileTargetBar > 0 ? "Target %s bar" : "Pump off", bar);
+        set_text(g_lblInfo[2], b);
+      } else {
+        set_text(g_lblInfo[1], "Ready");
+        if (d.targetweight > 0) snprintf(b, sizeof(b), "Stop at %.0f g", (double)d.targetweight);
+        else                    snprintf(b, sizeof(b), "No weight stop");
+        set_text(g_lblInfo[2], b);
+      }
+      char pl[64];
+      snprintf(pl, sizeof(pl), "Profile  %s", d.profileName);
+      set_text(g_lblInfo[3], pl);
+    }
   }
 
   lv_obj_set_style_bg_color(g_btnBrew, d.steaming ? C_BTN : C_GREEN, 0);
@@ -1003,6 +1069,23 @@ static void update_controls(const MachineData &d) {
   for (int i = 0; i < N_CTL; i++) {
     set_trim(g_ctlVal[i], v[i]);
     set_dial(g_ctlArc[i], v[i], g_ctlMin[i], g_ctlMax[i]);
+  }
+
+  // A pressure profile sets everything here except brew temperature (tile 0),
+  // which can still nudge the profile's temperature for this session.
+  const bool prof = d.profileName[0] != 0;
+  for (int i = 1; i < N_CTL; i++) {
+    lv_obj_set_style_opa(g_ctlCard[i], prof ? LV_OPA_40 : LV_OPA_COVER, 0);
+    for (int k = 0; k < 2; k++) {
+      if (prof) lv_obj_clear_flag(g_ctlBtn[i][k], LV_OBJ_FLAG_CLICKABLE);
+      else      lv_obj_add_flag(g_ctlBtn[i][k], LV_OBJ_FLAG_CLICKABLE);
+    }
+  }
+  if (prof) {
+    set_text(g_ctlProfName, d.profileName);
+    lv_obj_clear_flag(g_ctlProfCard, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_add_flag(g_ctlProfCard, LV_OBJ_FLAG_HIDDEN);
   }
 
   set_text(g_lblMode, d.steaming ? "STEAM" : "BREW");
@@ -1064,6 +1147,839 @@ static void update_tuning() {
       else                 net_info(b, sizeof(b));
       set_text(bar, b);
     }
+  }
+}
+
+// ---------------------------------------------------- pressure profiles -----
+//  PROFILES page: the list (Classic first), and on the right the chosen one with
+//  a graph of its pressure over time and Use / Edit / Copy / Delete.
+//  EDITOR page (no tab; the Profiles tab stays lit and leads back, dropping
+//  unsaved changes): name, temperature, stop weight, what happens at the weight,
+//  the graph, and a row of step cards. Tapping a card opens the step panel.
+//  The machine checks every profile it is sent and says why if it refuses one.
+
+static ProfileList g_plist;                 // the profiles on the machine
+static uint32_t    g_plistVersion = 0;
+static char        g_listSel[PROFILE_NAME_MAX + 1] = "";   // row chosen in the list ("" = Classic)
+static bool        g_listSelSet = false;    // false until the first list arrives (then the one in use)
+static ProfileData g_detail;                // the chosen profile, for the right-hand side
+static uint32_t    g_detailVersion = 0;
+static bool        g_detailValid = false;
+static ProfileData g_edit;                  // the profile in the editor
+static bool        g_editIsNew = false;
+static int         g_stepSel = -1;          // the step open in the step panel
+static int         g_pendingOp = 0;         // 0 none, 1 save, 2 delete, 3 select
+static bool        g_deleteArmed = false;
+static uint32_t    g_deleteArmedAt = 0;
+
+// page objects
+static lv_obj_t *g_listBox, *g_pName, *g_pInfo, *g_pSteps, *g_pMsg;
+static lv_obj_t *g_btnUse, *g_btnEdit, *g_btnCopy, *g_btnDelete;
+static lv_obj_t *g_eName, *g_eTemp, *g_eStop, *g_eDump, *g_eRamp, *g_eSave, *g_eMsg, *g_eCards;
+static lv_obj_t *g_spOv, *g_spTitle, *g_spPressure, *g_spPumpOff, *g_spJump, *g_spRamp;
+static lv_obj_t *g_spBar, *g_spSec, *g_spUntilBar, *g_spUntilG;
+static lv_obj_t *g_kbOv, *g_kbText;
+static lv_obj_t *g_tplOv;
+
+// ---- small helpers ----
+static void set_btn_on(lv_obj_t *b, bool on) {
+  lv_obj_set_style_bg_color(b, on ? C_BLUE : C_BTN, 0);
+  lv_obj_set_style_text_color(btn_label(b), on ? C_WHITE : C_TEXT, 0);
+}
+
+static void set_enabled(lv_obj_t *b, bool on) {
+  if (on) { lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE); lv_obj_set_style_opa(b, LV_OPA_COVER, 0); }
+  else    { lv_obj_clear_flag(b, LV_OBJ_FLAG_CLICKABLE); lv_obj_set_style_opa(b, LV_OPA_40, 0); }
+}
+
+static void fmt_bar(char *b, size_t n, float v) {
+  if (fabsf(v - roundf(v)) < 0.05f) snprintf(b, n, "%.0f", (double)v);
+  else                              snprintf(b, n, "%.1f", (double)v);
+}
+
+static lv_obj_t *mk_plain(lv_obj_t *parent, int x, int y, int w, int h, lv_color_t bg, lv_opa_t opa) {
+  lv_obj_t *o = lv_obj_create(parent);
+  lv_obj_set_pos(o, x, y);
+  lv_obj_set_size(o, w, h);
+  lv_obj_set_style_bg_color(o, bg, 0);
+  lv_obj_set_style_bg_opa(o, opa, 0);
+  lv_obj_set_style_border_width(o, 0, 0);
+  lv_obj_set_style_radius(o, 0, 0);
+  lv_obj_set_style_pad_all(o, 0, 0);
+  lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
+  return o;
+}
+
+// One line of text describing a step: "3 bar · 8 s · jump · until 3 bar"
+static void step_text(const ProfileStep &s, char *b, size_t n, bool twoLines) {
+  char bar[8], until[40] = "";
+  fmt_bar(bar, sizeof(bar), s.pressureBar);
+  if (s.untilPressureBar > 0) { char u[8]; fmt_bar(u, sizeof(u), s.untilPressureBar); snprintf(until, sizeof(until), "until %s bar", u); }
+  else if (s.untilWeightG > 0) snprintf(until, sizeof(until), "until %.0f g", (double)s.untilWeightG);
+  const char *sep = twoLines ? "\n" : "  \xC2\xB7  ";
+  if (s.pumpOff) snprintf(b, n, "pump off  \xC2\xB7  %d s%s%s", s.seconds, until[0] ? sep : "", until);
+  else snprintf(b, n, "%s %s bar  \xC2\xB7  %d s%s%s", s.ramp ? "ramp to" : "", bar, s.seconds, until[0] ? sep : "", until);
+}
+
+// ---- the graph: target pressure over time, the steps shaded ----
+struct ProfileGraph {
+  lv_obj_t  *box;
+  int        w, h;
+  lv_point_t pts[3 * PROFILE_MAX_STEPS + 2];
+  lv_point_t hold[2];
+};
+static ProfileGraph g_listGraph, g_editGraph;
+
+static void draw_graph(ProfileGraph &g, const ProfileData &p, int sel) {
+  static const lv_color_t shade[4] = {C_TEAL, C_BLUE, C_GREEN, C_AMBER};
+  lv_obj_clean(g.box);
+  const int X = 34, Y = 12, W = g.w - X - 14, H = g.h - Y - 30;
+  int total = 0;
+  for (int i = 0; i < p.stepCount; i++) total += p.steps[i].seconds;
+  const int holdS = total / 5 > 4 ? total / 5 : 4;
+  const int span = total + holdS;
+  auto px = [&](float t) { return (lv_coord_t)(X + t * W / span); };
+  auto py = [&](float b) { return (lv_coord_t)(Y + H - b * H / 12.0f); };
+
+  for (int b = 0; b <= 12; b += 3) {                         // grid and scale
+    mk_plain(g.box, X, py(b), W, 1, C_TRACK, LV_OPA_COVER);
+    char t[4]; snprintf(t, sizeof(t), "%d", b);
+    lv_obj_t *l = mk_label(g.box, t, FONT_XXS, C_DIM);
+    lv_obj_set_pos(l, X - 26, py(b) - 7);
+  }
+  int t = 0, n = 0;
+  float prev = 0;
+  for (int i = 0; i < p.stepCount; i++) {
+    const ProfileStep &s = p.steps[i];
+    const lv_coord_t x0 = px(t), x1 = px(t + s.seconds);
+    mk_plain(g.box, x0, Y, x1 - x0 > 1 ? x1 - x0 : 1, H, s.pumpOff ? C_GREY : shade[i % 4], i == sel ? LV_OPA_30 : LV_OPA_10);
+    char num[4]; snprintf(num, sizeof(num), "%d", i + 1);
+    lv_obj_t *l = mk_label(g.box, num, FONT_XS, i == sel ? C_BLUE : C_DIM);
+    lv_obj_set_pos(l, (x0 + x1) / 2 - 4, Y + H + 6);
+    const float to = s.pumpOff ? 0 : s.pressureBar;
+    g.pts[n++] = {x0, py(prev)};
+    if (!s.ramp) g.pts[n++] = {(lv_coord_t)(x0 + 1), py(to)};
+    g.pts[n++] = {x1, py(to)};
+    prev = to;
+    t += s.seconds;
+  }
+  if (n > 0) {
+    lv_obj_t *line = lv_line_create(g.box);
+    lv_line_set_points(line, g.pts, n);
+    lv_obj_set_style_line_width(line, 3, 0);
+    lv_obj_set_style_line_color(line, C_TEXT, 0);
+    lv_obj_set_style_line_rounded(line, true, 0);
+    g.hold[0] = {px(t), py(prev)};
+    g.hold[1] = {px(span), py(prev)};
+    lv_obj_t *hl = lv_line_create(g.box);
+    lv_line_set_points(hl, g.hold, 2);
+    lv_obj_set_style_line_width(hl, 3, 0);
+    lv_obj_set_style_line_color(hl, C_TEXT, 0);
+    lv_obj_set_style_line_dash_width(hl, 6, 0);
+    lv_obj_set_style_line_dash_gap(hl, 6, 0);
+    char hold[32];
+    if (p.stopAtWeightG > 0) snprintf(hold, sizeof(hold), "holds until %.0f g", (double)p.stopAtWeightG);
+    else                     snprintf(hold, sizeof(hold), "holds");
+    lv_obj_t *hlab = mk_label(g.box, hold, FONT_XXS, C_DIM);
+    lv_obj_set_pos(hlab, px(t) + 4, py(prev) - 18 < Y ? py(prev) + 6 : py(prev) - 18);
+  }
+  char secs[12]; snprintf(secs, sizeof(secs), "%d s", total);
+  lv_obj_t *sl = mk_label(g.box, secs, FONT_XS, C_DIM);
+  lv_obj_align(sl, LV_ALIGN_BOTTOM_RIGHT, -4, -4);
+}
+
+// ---- profile list ----
+static void show_detail();
+
+static void list_row_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  const int i = (int)(intptr_t)lv_event_get_user_data(e);
+  if (i < 0) g_listSel[0] = 0;
+  else snprintf(g_listSel, sizeof(g_listSel), "%s", g_plist.names[i]);
+  g_detailValid = false;
+  g_deleteArmed = false;
+  if (g_listSel[0]) net_request_profile(g_listSel);
+  // rows show which one is chosen
+  for (uint32_t c = 0; c < lv_obj_get_child_cnt(g_listBox); c++) {
+    lv_obj_t *row = lv_obj_get_child(g_listBox, c);
+    const bool on = (lv_obj_t *)lv_event_get_current_target(e) == row;
+    lv_obj_set_style_border_width(row, on ? 3 : 1, 0);
+    lv_obj_set_style_border_color(row, on ? C_BLUE : C_BORDER, 0);
+  }
+  show_detail();
+}
+
+static void add_row(const char *title, const char *sub, bool inUse, bool chosen, int index) {
+  lv_obj_t *row = lv_obj_create(g_listBox);
+  lv_obj_set_size(row, 372, 62);
+  lv_obj_set_style_radius(row, 14, 0);
+  lv_obj_set_style_bg_color(row, C_CARD, 0);
+  lv_obj_set_style_border_width(row, chosen ? 3 : 1, 0);
+  lv_obj_set_style_border_color(row, chosen ? C_BLUE : C_BORDER, 0);
+  lv_obj_set_style_pad_all(row, 0, 0);
+  lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_event_cb(row, list_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)index);
+  lv_obj_t *t = mk_label(row, title, FONT_S, C_TEXT);
+  lv_obj_set_pos(t, 14, 9);
+  lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
+  lv_obj_set_width(t, inUse ? 250 : 340);
+  lv_obj_t *s = mk_label(row, sub, FONT_XS, C_DIM);
+  lv_obj_set_pos(s, 14, 34);
+  if (inUse) {
+    lv_obj_t *tag = lv_obj_create(row);
+    lv_obj_set_size(tag, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(tag, C_GREEN, 0);
+    lv_obj_set_style_radius(tag, 8, 0);
+    lv_obj_set_style_border_width(tag, 0, 0);
+    lv_obj_set_style_pad_hor(tag, 8, 0);
+    lv_obj_set_style_pad_ver(tag, 4, 0);
+    lv_obj_clear_flag(tag, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(tag, LV_ALIGN_TOP_RIGHT, -10, 10);
+    mk_label(tag, "IN USE", FONT_XS, C_WHITE);
+  }
+}
+
+static void rebuild_list() {
+  lv_obj_clean(g_listBox);
+  add_row("Classic", "Controls page settings", g_plist.selected[0] == 0, g_listSel[0] == 0, -1);
+  for (int i = 0; i < g_plist.count; i++)
+    add_row(g_plist.names[i], "", strcmp(g_plist.names[i], g_plist.selected) == 0, strcmp(g_plist.names[i], g_listSel) == 0, i);
+}
+
+static void show_detail() {
+  const bool classic = (g_listSel[0] == 0);
+  const bool inUse = classic ? (g_plist.selected[0] == 0) : (strcmp(g_listSel, g_plist.selected) == 0);
+  lv_label_set_text(btn_label(g_btnUse), inUse ? "IN USE" : "USE THIS");
+  lv_obj_set_style_bg_color(g_btnUse, inUse ? C_BTN : C_GREEN, 0);
+  lv_obj_set_style_text_color(btn_label(g_btnUse), inUse ? C_DIM : C_WHITE, 0);
+  set_enabled(g_btnUse, !inUse);
+  lv_label_set_text(btn_label(g_btnDelete), "DELETE");
+  if (classic) {
+    set_text(g_pName, "Classic");
+    set_text(g_pInfo, "The Controls page settings");
+    set_text(g_pSteps, "Pre-infusion, bloom, pressure and brew weight\nfrom the Controls page, as before profiles.");
+    lv_obj_add_flag(g_listGraph.box, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_btnEdit, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_btnCopy, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_btnDelete, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  lv_obj_clear_flag(g_btnEdit, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(g_btnCopy, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(g_btnDelete, LV_OBJ_FLAG_HIDDEN);
+  set_text(g_pName, g_listSel);
+  if (!g_detailValid) {
+    set_text(g_pInfo, "Loading...");
+    set_text(g_pSteps, "");
+    lv_obj_add_flag(g_listGraph.box, LV_OBJ_FLAG_HIDDEN);
+    set_enabled(g_btnEdit, false);
+    set_enabled(g_btnCopy, false);
+    return;
+  }
+  set_enabled(g_btnEdit, true);
+  set_enabled(g_btnCopy, true);
+  char b[96];
+  if (g_detail.stopAtWeightG > 0)
+    snprintf(b, sizeof(b), "%.0f" DEG "C   \xC2\xB7   stop at %.0f g   \xC2\xB7   then %s", (double)g_detail.temperatureC,
+             (double)g_detail.stopAtWeightG, g_detail.rampDownAtWeight ? "ramp down" : "dump the pressure");
+  else
+    snprintf(b, sizeof(b), "%.0f" DEG "C   \xC2\xB7   no weight stop", (double)g_detail.temperatureC);
+  set_text(g_pInfo, b);
+  static char steps[640];
+  steps[0] = 0;
+  const int shown = g_detail.stepCount > 5 ? 4 : g_detail.stepCount;
+  for (int i = 0; i < shown; i++) {
+    const ProfileStep &s = g_detail.steps[i];
+    char line[96], st[72];
+    step_text(s, st, sizeof(st), false);
+    snprintf(line, sizeof(line), "%s%d  %s%s%s", i ? "\n" : "", i + 1, s.name, s.name[0] ? "   " : "", st);
+    strncat(steps, line, sizeof(steps) - strlen(steps) - 1);
+  }
+  if (shown < g_detail.stepCount) {
+    char more[32]; snprintf(more, sizeof(more), "\n... and %d more", g_detail.stepCount - shown);
+    strncat(steps, more, sizeof(steps) - strlen(steps) - 1);
+  }
+  set_text(g_pSteps, steps);
+  lv_obj_clear_flag(g_listGraph.box, LV_OBJ_FLAG_HIDDEN);
+  draw_graph(g_listGraph, g_detail, -1);
+}
+
+// ---- editor ----
+static void open_step_panel(int i);
+static void refresh_editor();
+
+static void editor_open(const ProfileData &p, bool isNew) {
+  g_edit = p;
+  g_editIsNew = isNew;
+  g_pendingOp = 0;
+  net_clear_profile_status();
+  show_page(PAGE_EDITOR);
+  refresh_editor();
+}
+
+static void step_card_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  const int i = (int)(intptr_t)lv_event_get_user_data(e);
+  if (i < 0) {                                   // "+ Add step": a copy of the last one, then open it
+    if (g_edit.stepCount >= PROFILE_MAX_STEPS) return;
+    ProfileStep s;
+    if (g_edit.stepCount > 0) { s = g_edit.steps[g_edit.stepCount - 1]; s.name[0] = 0; s.untilPressureBar = 0; s.untilWeightG = 0; }
+    g_edit.steps[g_edit.stepCount++] = s;
+    refresh_editor();
+    open_step_panel(g_edit.stepCount - 1);
+    return;
+  }
+  open_step_panel(i);
+}
+
+static void rebuild_cards() {
+  lv_obj_clean(g_eCards);
+  for (int i = 0; i <= g_edit.stepCount; i++) {
+    const bool add = (i == g_edit.stepCount);
+    if (add && g_edit.stepCount >= PROFILE_MAX_STEPS) break;
+    lv_obj_t *c = lv_obj_create(g_eCards);
+    lv_obj_set_size(c, 176, 118);
+    lv_obj_set_style_radius(c, 16, 0);
+    lv_obj_set_style_bg_color(c, C_CARD, 0);
+    lv_obj_set_style_pad_all(c, 0, 0);
+    lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_SCROLL_ON_FOCUS);
+    lv_obj_add_event_cb(c, step_card_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(add ? -1 : i));
+    if (add) {
+      lv_obj_set_style_border_width(c, 2, 0);
+      lv_obj_set_style_border_color(c, C_BLUE, 0);
+      lv_obj_t *p = mk_label(c, "+", FONT_XL, C_BLUE);
+      lv_obj_align(p, LV_ALIGN_TOP_MID, 0, 22);
+      lv_obj_t *a = mk_label(c, "Add step", FONT_S, C_BLUE);
+      lv_obj_align(a, LV_ALIGN_TOP_MID, 0, 66);
+      continue;
+    }
+    const ProfileStep &s = g_edit.steps[i];
+    const bool sel = (i == g_stepSel);
+    lv_obj_set_style_border_width(c, sel ? 3 : 1, 0);
+    lv_obj_set_style_border_color(c, sel ? C_BLUE : C_BORDER, 0);
+    char t[48];
+    snprintf(t, sizeof(t), "STEP %d%s%s", i + 1, s.name[0] ? "  \xC2\xB7  " : "", s.name);
+    lv_obj_t *tl = mk_label(c, t, FONT_XS, sel ? C_BLUE : C_DIM);
+    lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(tl, 156);
+    lv_obj_set_pos(tl, 10, 8);
+    char big[16], bar[8];
+    fmt_bar(bar, sizeof(bar), s.pressureBar);
+    if (s.pumpOff) snprintf(big, sizeof(big), "off");
+    else           snprintf(big, sizeof(big), "%s bar", bar);
+    lv_obj_t *bl = mk_label(c, big, FONT_L, C_TEXT);
+    lv_obj_set_pos(bl, 10, 32);
+    char sub[64], until[24] = "";
+    if (s.untilPressureBar > 0) { char u[8]; fmt_bar(u, sizeof(u), s.untilPressureBar); snprintf(until, sizeof(until), "\nuntil %s bar", u); }
+    else if (s.untilWeightG > 0) snprintf(until, sizeof(until), "\nuntil %.0f g", (double)s.untilWeightG);
+    if (s.pumpOff) snprintf(sub, sizeof(sub), "%d s%s", s.seconds, until);
+    else           snprintf(sub, sizeof(sub), "%d s  \xC2\xB7  %s%s", s.seconds, s.ramp ? "ramp" : "jump", until);
+    lv_obj_t *sl = mk_label(c, sub, FONT_XS, C_DIM);
+    lv_obj_set_pos(sl, 10, 72);
+  }
+}
+
+static void refresh_editor() {
+  set_text(g_eName, g_edit.name[0] ? g_edit.name : "(tap to name it)");
+  char b[16];
+  snprintf(b, sizeof(b), "%.0f", (double)g_edit.temperatureC);
+  set_text(g_eTemp, b);
+  if (g_edit.stopAtWeightG > 0) snprintf(b, sizeof(b), "%.0f", (double)g_edit.stopAtWeightG);
+  else                          snprintf(b, sizeof(b), "off");
+  set_text(g_eStop, b);
+  set_btn_on(g_eDump, !g_edit.rampDownAtWeight);
+  set_btn_on(g_eRamp, g_edit.rampDownAtWeight);
+  draw_graph(g_editGraph, g_edit, g_stepSel);
+  rebuild_cards();
+}
+
+static void edit_temp_cb(lv_event_t *e) {
+  lv_event_code_t code = lv_event_get_code(e);
+  if (code != LV_EVENT_SHORT_CLICKED && code != LV_EVENT_LONG_PRESSED_REPEAT) return;
+  const int d = (int)(intptr_t)lv_event_get_user_data(e);
+  g_edit.temperatureC = constrain(g_edit.temperatureC + d, 70.0f, 100.0f);
+  refresh_editor();
+}
+
+static void edit_stop_cb(lv_event_t *e) {
+  lv_event_code_t code = lv_event_get_code(e);
+  if (code != LV_EVENT_SHORT_CLICKED && code != LV_EVENT_LONG_PRESSED_REPEAT) return;
+  const int d = (int)(intptr_t)lv_event_get_user_data(e);
+  float v = g_edit.stopAtWeightG + d;
+  if (v < 1) v = 0;                               // below 1 g: no weight stop
+  g_edit.stopAtWeightG = constrain(v, 0.0f, 100.0f);
+  refresh_editor();
+}
+
+static void edit_atweight_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  g_edit.rampDownAtWeight = (bool)(intptr_t)lv_event_get_user_data(e);
+  refresh_editor();
+}
+
+static bool name_taken(const char *name) {
+  for (int i = 0; i < g_plist.count; i++) if (strcmp(g_plist.names[i], name) == 0) return true;
+  return false;
+}
+
+static void edit_save_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_pendingOp) return;
+  if (!g_edit.name[0]) { set_text(g_eMsg, "Give the profile a name first (tap the name)"); return; }
+  if (g_editIsNew && name_taken(g_edit.name)) {
+    set_text(g_eMsg, "There is already a profile with that name. Change the name.");
+    return;
+  }
+  set_text(g_eMsg, "Saving...");
+  g_pendingOp = 1;
+  net_save_profile(g_edit);
+}
+
+// ---- the step panel ----
+static void refresh_step_panel() {
+  if (g_stepSel < 0 || g_stepSel >= g_edit.stepCount) return;
+  const ProfileStep &s = g_edit.steps[g_stepSel];
+  char b[32];
+  snprintf(b, sizeof(b), "Step %d   of %d", g_stepSel + 1, g_edit.stepCount);
+  set_text(g_spTitle, b);
+  set_btn_on(g_spPressure, !s.pumpOff);
+  set_btn_on(g_spPumpOff, s.pumpOff);
+  set_btn_on(g_spJump, !s.pumpOff && !s.ramp);
+  set_btn_on(g_spRamp, !s.pumpOff && s.ramp);
+  set_enabled(g_spJump, !s.pumpOff);
+  set_enabled(g_spRamp, !s.pumpOff);
+  if (s.pumpOff) snprintf(b, sizeof(b), "-");
+  else fmt_bar(b, sizeof(b), s.pressureBar);
+  set_text(g_spBar, b);
+  snprintf(b, sizeof(b), "%d", s.seconds);
+  set_text(g_spSec, b);
+  if (s.untilPressureBar > 0) { char u[8]; fmt_bar(u, sizeof(u), s.untilPressureBar); snprintf(b, sizeof(b), "%s bar", u); }
+  else snprintf(b, sizeof(b), "off");
+  set_text(g_spUntilBar, b);
+  if (s.untilWeightG > 0) snprintf(b, sizeof(b), "%.0f g", (double)s.untilWeightG);
+  else snprintf(b, sizeof(b), "off");
+  set_text(g_spUntilG, b);
+}
+
+static void open_step_panel(int i) {
+  g_stepSel = i;
+  refresh_editor();
+  refresh_step_panel();
+  lv_obj_clear_flag(g_spOv, LV_OBJ_FLAG_HIDDEN);
+}
+
+// what each button in the step panel does
+enum { SP_PRESSURE, SP_PUMPOFF, SP_JUMP, SP_RAMP, SP_BAR_DN, SP_BAR_UP, SP_SEC_DN, SP_SEC_UP,
+       SP_UBAR_DN, SP_UBAR_UP, SP_UG_DN, SP_UG_UP, SP_LEFT, SP_RIGHT, SP_DELETE, SP_DONE };
+
+static void step_panel_cb(lv_event_t *e) {
+  lv_event_code_t code = lv_event_get_code(e);
+  const int what = (int)(intptr_t)lv_event_get_user_data(e);
+  const bool repeatable = (what >= SP_BAR_DN && what <= SP_UG_UP);
+  if (!(code == LV_EVENT_SHORT_CLICKED || (repeatable && code == LV_EVENT_LONG_PRESSED_REPEAT))) return;
+  if (g_stepSel < 0 || g_stepSel >= g_edit.stepCount) return;
+  ProfileStep &s = g_edit.steps[g_stepSel];
+  switch (what) {
+    case SP_PRESSURE: s.pumpOff = false; break;
+    case SP_PUMPOFF:  s.pumpOff = true; break;
+    case SP_JUMP:     s.ramp = false; break;
+    case SP_RAMP:     s.ramp = true; break;
+    case SP_BAR_DN:   s.pressureBar = constrain(s.pressureBar - 0.5f, 1.0f, 12.0f); break;
+    case SP_BAR_UP:   s.pressureBar = constrain(s.pressureBar + 0.5f, 1.0f, 12.0f); break;
+    case SP_SEC_DN:   s.seconds = constrain(s.seconds - 1, 1, 90); break;
+    case SP_SEC_UP:   s.seconds = constrain(s.seconds + 1, 1, 90); break;
+    case SP_UBAR_DN:  s.untilPressureBar = s.untilPressureBar <= 0.5f ? 0 : s.untilPressureBar - 0.5f; break;
+    case SP_UBAR_UP:  s.untilPressureBar = s.untilPressureBar <= 0 ? (s.pumpOff ? 3.0f : s.pressureBar)
+                                                                   : constrain(s.untilPressureBar + 0.5f, 0.5f, 12.0f); break;
+    case SP_UG_DN:    s.untilWeightG = s.untilWeightG <= 1 ? 0 : s.untilWeightG - 1; break;
+    case SP_UG_UP:    s.untilWeightG = s.untilWeightG <= 0 ? 10.0f : constrain(s.untilWeightG + 1, 1.0f, 100.0f); break;
+    case SP_LEFT:
+    case SP_RIGHT: {
+      const int j = g_stepSel + (what == SP_LEFT ? -1 : 1);
+      if (j < 0 || j >= g_edit.stepCount) return;
+      ProfileStep tmp = g_edit.steps[j];
+      g_edit.steps[j] = g_edit.steps[g_stepSel];
+      g_edit.steps[g_stepSel] = tmp;
+      g_stepSel = j;
+      break;
+    }
+    case SP_DELETE:
+      if (g_edit.stepCount <= 1) return;                     // a profile keeps at least one step
+      for (int k = g_stepSel; k < g_edit.stepCount - 1; k++) g_edit.steps[k] = g_edit.steps[k + 1];
+      g_edit.stepCount--;
+      g_stepSel = -1;
+      lv_obj_add_flag(g_spOv, LV_OBJ_FLAG_HIDDEN);
+      refresh_editor();
+      return;
+    case SP_DONE:
+      g_stepSel = -1;
+      lv_obj_add_flag(g_spOv, LV_OBJ_FLAG_HIDDEN);
+      refresh_editor();
+      return;
+  }
+  refresh_step_panel();
+  refresh_editor();
+}
+
+static lv_obj_t *sp_btn(lv_obj_t *box, const char *t, int x, int y, int w, int h, int what, bool blue, const lv_font_t *f) {
+  return mk_btn(box, t, x, y, w, h, blue ? C_BLUE : C_BTN, blue ? C_WHITE : C_TEXT, f, step_panel_cb, (void *)(intptr_t)what);
+}
+
+static lv_obj_t *sp_value(lv_obj_t *box, int x, int y, const lv_font_t *f) {
+  lv_obj_t *l = mk_label(box, "", f, C_TEXT);
+  lv_obj_set_width(l, 190);
+  lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(l, x, y);
+  return l;
+}
+
+static lv_obj_t *mk_overlay() {
+  lv_obj_t *ov = lv_obj_create(lv_layer_top());
+  lv_obj_set_pos(ov, 0, 0);
+  lv_obj_set_size(ov, SCR_W, SCR_H);
+  lv_obj_set_style_bg_color(ov, lv_color_hex(0x000000), 0);
+  lv_obj_set_style_bg_opa(ov, LV_OPA_50, 0);
+  lv_obj_set_style_border_width(ov, 0, 0);
+  lv_obj_set_style_radius(ov, 0, 0);
+  lv_obj_set_style_pad_all(ov, 0, 0);
+  lv_obj_clear_flag(ov, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(ov, LV_OBJ_FLAG_HIDDEN);
+  return ov;
+}
+
+static void build_step_panel() {
+  g_spOv = mk_overlay();
+  lv_obj_t *b = mk_card(g_spOv, 112, 84, 800, 500);
+  g_spTitle = mk_label(b, "", FONT_L, C_TEXT);
+  lv_obj_set_pos(g_spTitle, 24, 18);
+  lv_obj_t *l;
+  l = mk_label(b, "THE PUMP", FONT_S, C_DIM);       lv_obj_set_pos(l, 24, 76);
+  g_spPressure = sp_btn(b, "Pressure", 24, 98, 170, 54, SP_PRESSURE, true, FONT_M);
+  g_spPumpOff  = sp_btn(b, "Pump off", 204, 98, 170, 54, SP_PUMPOFF, false, FONT_M);
+  l = mk_label(b, "GET THERE BY", FONT_S, C_DIM);   lv_obj_set_pos(l, 420, 76);
+  g_spJump = sp_btn(b, "Jump", 420, 98, 170, 54, SP_JUMP, false, FONT_M);
+  g_spRamp = sp_btn(b, "Ramp", 600, 98, 170, 54, SP_RAMP, true, FONT_M);
+  l = mk_label(b, "PRESSURE  bar", FONT_S, C_DIM);  lv_obj_set_pos(l, 24, 178);
+  sp_btn(b, LV_SYMBOL_MINUS, 24, 200, 80, 64, SP_BAR_DN, false, FONT_L);
+  g_spBar = sp_value(b, 104, 216, FONT_L);
+  sp_btn(b, LV_SYMBOL_PLUS, 294, 200, 80, 64, SP_BAR_UP, true, FONT_L);
+  l = mk_label(b, "TIME  seconds", FONT_S, C_DIM);  lv_obj_set_pos(l, 420, 178);
+  sp_btn(b, LV_SYMBOL_MINUS, 420, 200, 80, 64, SP_SEC_DN, false, FONT_L);
+  g_spSec = sp_value(b, 500, 216, FONT_L);
+  sp_btn(b, LV_SYMBOL_PLUS, 690, 200, 80, 64, SP_SEC_UP, true, FONT_L);
+  l = mk_label(b, "END EARLY WHEN PRESSURE REACHES", FONT_S, C_DIM); lv_obj_set_pos(l, 24, 290);
+  sp_btn(b, LV_SYMBOL_MINUS, 24, 312, 80, 54, SP_UBAR_DN, false, FONT_L);
+  g_spUntilBar = sp_value(b, 104, 330, FONT_M);
+  sp_btn(b, LV_SYMBOL_PLUS, 294, 312, 80, 54, SP_UBAR_UP, true, FONT_L);
+  l = mk_label(b, "END EARLY WHEN THE CUP HOLDS", FONT_S, C_DIM); lv_obj_set_pos(l, 420, 290);
+  sp_btn(b, LV_SYMBOL_MINUS, 420, 312, 80, 54, SP_UG_DN, false, FONT_L);
+  g_spUntilG = sp_value(b, 500, 330, FONT_M);
+  sp_btn(b, LV_SYMBOL_PLUS, 690, 312, 80, 54, SP_UG_UP, true, FONT_L);
+  sp_btn(b, LV_SYMBOL_LEFT " MOVE", 24, 416, 110, 60, SP_LEFT, false, FONT_M);
+  sp_btn(b, "MOVE " LV_SYMBOL_RIGHT, 144, 416, 110, 60, SP_RIGHT, false, FONT_M);
+  lv_obj_t *del = mk_btn(b, "DELETE STEP", 264, 416, 150, 60, C_CARD, C_RED, FONT_M, step_panel_cb, (void *)(intptr_t)SP_DELETE);
+  lv_obj_set_style_border_width(del, 2, 0);
+  lv_obj_set_style_border_color(del, C_RED, 0);
+  mk_btn(b, "DONE", 590, 416, 180, 60, C_GREEN, C_WHITE, FONT_M, step_panel_cb, (void *)(intptr_t)SP_DONE);
+}
+
+// ---- the name keyboard ----
+static void kb_cb(lv_event_t *e) {
+  lv_event_code_t code = lv_event_get_code(e);
+  if (code == LV_EVENT_READY) {
+    const char *t = lv_textarea_get_text(g_kbText);
+    while (*t == ' ') t++;                                      // no leading spaces
+    snprintf(g_edit.name, sizeof(g_edit.name), "%s", t);
+    size_t n = strlen(g_edit.name);
+    while (n > 0 && g_edit.name[n - 1] == ' ') g_edit.name[--n] = 0;   // nor trailing ones
+    lv_obj_add_flag(g_kbOv, LV_OBJ_FLAG_HIDDEN);
+    refresh_editor();
+  } else if (code == LV_EVENT_CANCEL) {
+    lv_obj_add_flag(g_kbOv, LV_OBJ_FLAG_HIDDEN);
+  }
+}
+
+static void build_keyboard() {
+  g_kbOv = mk_overlay();
+  lv_obj_t *l = mk_label(g_kbOv, "PROFILE NAME  (letters, digits, spaces, - _ .)", FONT_S, C_WHITE);
+  lv_obj_set_pos(l, 112, 120);
+  g_kbText = lv_textarea_create(g_kbOv);
+  lv_obj_set_pos(g_kbText, 112, 150);
+  lv_obj_set_size(g_kbText, 800, 64);
+  lv_textarea_set_one_line(g_kbText, true);
+  lv_textarea_set_max_length(g_kbText, PROFILE_NAME_MAX);
+  lv_textarea_set_accepted_chars(g_kbText, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.");
+  lv_obj_set_style_text_font(g_kbText, FONT_L, 0);
+  lv_obj_t *kb = lv_keyboard_create(g_kbOv);
+  lv_obj_set_size(kb, SCR_W, 300);
+  lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+  lv_keyboard_set_textarea(kb, g_kbText);
+  lv_obj_add_event_cb(kb, kb_cb, LV_EVENT_ALL, NULL);
+}
+
+static void edit_name_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  lv_textarea_set_text(g_kbText, g_edit.name);
+  lv_obj_clear_flag(g_kbOv, LV_OBJ_FLAG_HIDDEN);
+}
+
+// ---- templates and new profiles ----
+static ProfileStep mk_step(const char *name, float bar, int s, bool ramp, float untilBar, float untilG, bool off) {
+  ProfileStep st;
+  snprintf(st.name, sizeof(st.name), "%s", name);
+  st.pressureBar = bar; st.seconds = s; st.ramp = ramp; st.untilPressureBar = untilBar; st.untilWeightG = untilG; st.pumpOff = off;
+  return st;
+}
+
+static ProfileData mk_template(int which) {
+  ProfileData p;
+  p.stepCount = 0;
+  switch (which) {
+    case 0:   // Blooming
+      snprintf(p.name, sizeof(p.name), "Blooming");
+      p.temperatureC = 93; p.stopAtWeightG = 36; p.rampDownAtWeight = true;
+      p.steps[p.stepCount++] = mk_step("Pre-infusion", 3, 8, false, 3, 0, false);
+      p.steps[p.stepCount++] = mk_step("Bloom", 0, 5, false, 0, 0, true);
+      p.steps[p.stepCount++] = mk_step("", 10, 5, true, 0, 0, false);
+      p.steps[p.stepCount++] = mk_step("", 7, 5, true, 0, 0, false);
+      break;
+    case 1:   // Lever: a high start, then a slow decline
+      snprintf(p.name, sizeof(p.name), "Lever");
+      p.temperatureC = 92; p.stopAtWeightG = 36; p.rampDownAtWeight = false;
+      p.steps[p.stepCount++] = mk_step("Pre-infusion", 3, 8, false, 3, 0, false);
+      p.steps[p.stepCount++] = mk_step("Peak", 9, 6, true, 0, 0, false);
+      p.steps[p.stepCount++] = mk_step("Decline", 6, 25, true, 0, 0, false);
+      break;
+    case 2:   // Turbo: low pressure, fast and long ratio
+      snprintf(p.name, sizeof(p.name), "Turbo");
+      p.temperatureC = 94; p.stopAtWeightG = 45; p.rampDownAtWeight = false;
+      p.steps[p.stepCount++] = mk_step("", 6, 30, false, 0, 0, false);
+      break;
+    default:  // Simple: pre-infusion, then 9 bar
+      snprintf(p.name, sizeof(p.name), "Simple");
+      p.temperatureC = 93; p.stopAtWeightG = 36; p.rampDownAtWeight = false;
+      p.steps[p.stepCount++] = mk_step("Pre-infusion", 3, 8, false, 0, 0, false);
+      p.steps[p.stepCount++] = mk_step("", 9, 30, false, 0, 0, false);
+      break;
+  }
+  return p;
+}
+
+static void tpl_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  const int which = (int)(intptr_t)lv_event_get_user_data(e);
+  lv_obj_add_flag(g_tplOv, LV_OBJ_FLAG_HIDDEN);
+  if (which >= 0) editor_open(mk_template(which), true);
+}
+
+static void build_templates() {
+  g_tplOv = mk_overlay();
+  lv_obj_t *b = mk_card(g_tplOv, 262, 110, 500, 400);
+  lv_obj_t *t = mk_label(b, "START FROM A TEMPLATE", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 24, 18);
+  const char *names[4] = {"Blooming  (bloom, then 10 to 7 bar)", "Lever  (9 bar, declining to 6)", "Turbo  (6 bar, long ratio)", "Simple  (pre-infusion, then 9 bar)"};
+  for (int i = 0; i < 4; i++) mk_btn(b, names[i], 24, 50 + i * 70, 452, 58, C_BTN, C_TEXT, FONT_M, tpl_cb, (void *)(intptr_t)i);
+  mk_btn(b, "CANCEL", 326, 330, 150, 50, C_CARD, C_DIM, FONT_M, tpl_cb, (void *)(intptr_t)-1);
+}
+
+// ---- the Profiles page buttons ----
+static void prof_btn_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_pendingOp) return;
+  const int what = (int)(intptr_t)lv_event_get_user_data(e);
+  if (what != 3) g_deleteArmed = false;
+  switch (what) {
+    case 0: {                                                  // + NEW
+      ProfileData p = mk_template(3);
+      snprintf(p.name, sizeof(p.name), "New profile");
+      editor_open(p, true);
+      break;
+    }
+    case 1: lv_obj_clear_flag(g_tplOv, LV_OBJ_FLAG_HIDDEN); break;   // FROM TEMPLATE
+    case 2:                                                     // USE THIS
+      set_text(g_pMsg, "");
+      g_pendingOp = 3;
+      net_select_profile(g_listSel);
+      break;
+    case 3:                                                     // DELETE (tap twice)
+      if (!g_deleteArmed) {
+        g_deleteArmed = true;
+        g_deleteArmedAt = lv_tick_get();
+        lv_label_set_text(btn_label(g_btnDelete), "SURE?");
+      } else {
+        g_deleteArmed = false;
+        g_pendingOp = 2;
+        net_delete_profile(g_listSel);
+      }
+      break;
+    case 4: if (g_detailValid) editor_open(g_detail, false); break;   // EDIT
+    case 5:                                                     // COPY
+      if (g_detailValid) {
+        ProfileData p = g_detail;
+        char n[PROFILE_NAME_MAX + 1];
+        snprintf(n, sizeof(n), "%.35s copy", g_detail.name);
+        snprintf(p.name, sizeof(p.name), "%s", n);
+        editor_open(p, true);
+      }
+      break;
+  }
+}
+
+static void build_profiles_page(lv_obj_t *page) {
+  lv_obj_t *l = mk_card(page, 10, 10, 396, 516);
+  lv_obj_t *t = mk_label(l, "PROFILES", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  g_listBox = lv_obj_create(l);
+  lv_obj_set_pos(g_listBox, 0, 38);
+  lv_obj_set_size(g_listBox, 394, 392);
+  lv_obj_set_style_bg_opa(g_listBox, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(g_listBox, 0, 0);
+  lv_obj_set_style_pad_hor(g_listBox, 11, 0);
+  lv_obj_set_style_pad_ver(g_listBox, 4, 0);
+  lv_obj_set_style_pad_row(g_listBox, 10, 0);
+  lv_obj_set_flex_flow(g_listBox, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_scroll_dir(g_listBox, LV_DIR_VER);
+  mk_btn(l, "+ NEW", 12, 440, 180, 62, C_BLUE, C_WHITE, FONT_M, prof_btn_cb, (void *)(intptr_t)0);
+  mk_btn(l, "FROM TEMPLATE", 204, 440, 180, 62, C_BTN, C_TEXT, FONT_M, prof_btn_cb, (void *)(intptr_t)1);
+
+  lv_obj_t *r = mk_card(page, 416, 10, 598, 516);
+  g_pName = mk_label(r, "", FONT_L, C_TEXT);
+  lv_obj_set_pos(g_pName, 20, 16);
+  lv_label_set_long_mode(g_pName, LV_LABEL_LONG_DOT);
+  lv_obj_set_width(g_pName, 556);
+  g_pInfo = mk_label(r, "", FONT_S, C_DIM);
+  lv_obj_set_pos(g_pInfo, 20, 58);
+  g_listGraph.box = mk_plain(r, 10, 86, 578, 220, C_CARD, LV_OPA_TRANSP);
+  g_listGraph.w = 578; g_listGraph.h = 220;
+  g_pSteps = mk_label(r, "", FONT_XS, C_TEXT);
+  lv_obj_set_pos(g_pSteps, 20, 316);
+  g_pMsg = mk_label(r, "", FONT_XS, C_RED);
+  lv_obj_align(g_pMsg, LV_ALIGN_TOP_RIGHT, -16, 64);
+  g_btnUse = mk_btn(r, "USE THIS", 16, 438, 200, 62, C_GREEN, C_WHITE, FONT_M, prof_btn_cb, (void *)(intptr_t)2);
+  g_btnEdit = mk_btn(r, "EDIT", 228, 438, 110, 62, C_BTN, C_TEXT, FONT_M, prof_btn_cb, (void *)(intptr_t)4);
+  g_btnCopy = mk_btn(r, "COPY", 350, 438, 110, 62, C_BTN, C_TEXT, FONT_M, prof_btn_cb, (void *)(intptr_t)5);
+  g_btnDelete = mk_btn(r, "DELETE", 472, 438, 110, 62, C_CARD, C_RED, FONT_M, prof_btn_cb, (void *)(intptr_t)3);
+  lv_obj_set_style_border_width(g_btnDelete, 2, 0);
+  lv_obj_set_style_border_color(g_btnDelete, C_RED, 0);
+
+  build_templates();
+  rebuild_list();
+  show_detail();
+}
+
+static void build_editor_page(lv_obj_t *page) {
+  lv_obj_t *h = mk_card(page, 10, 10, 1004, 76);
+  lv_obj_t *l;
+  l = mk_label(h, "NAME", FONT_S, C_DIM); lv_obj_set_pos(l, 16, 8);
+  lv_obj_t *nb = lv_obj_create(h);
+  lv_obj_set_pos(nb, 16, 30);
+  lv_obj_set_size(nb, 250, 38);
+  lv_obj_set_style_radius(nb, 10, 0);
+  lv_obj_set_style_border_width(nb, 1, 0);
+  lv_obj_set_style_border_color(nb, C_BORDER, 0);
+  lv_obj_set_style_pad_all(nb, 0, 0);
+  lv_obj_clear_flag(nb, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_event_cb(nb, edit_name_cb, LV_EVENT_CLICKED, NULL);
+  g_eName = mk_label(nb, "", FONT_S, C_TEXT);
+  lv_label_set_long_mode(g_eName, LV_LABEL_LONG_DOT);
+  lv_obj_set_width(g_eName, 228);
+  lv_obj_align(g_eName, LV_ALIGN_LEFT_MID, 10, 0);
+
+  l = mk_label(h, "TEMP " DEG "C", FONT_S, C_DIM); lv_obj_set_pos(l, 292, 8);
+  mk_btn(h, LV_SYMBOL_MINUS, 292, 30, 44, 38, C_BTN, C_TEXT, FONT_S, edit_temp_cb, (void *)(intptr_t)-1);
+  g_eTemp = mk_label(h, "", FONT_S, C_TEXT); lv_obj_set_width(g_eTemp, 46); lv_obj_set_style_text_align(g_eTemp, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_pos(g_eTemp, 338, 40);
+  mk_btn(h, LV_SYMBOL_PLUS, 386, 30, 44, 38, C_BLUE, C_WHITE, FONT_S, edit_temp_cb, (void *)(intptr_t)1);
+  l = mk_label(h, "STOP AT g", FONT_S, C_DIM); lv_obj_set_pos(l, 456, 8);
+  mk_btn(h, LV_SYMBOL_MINUS, 456, 30, 44, 38, C_BTN, C_TEXT, FONT_S, edit_stop_cb, (void *)(intptr_t)-1);
+  g_eStop = mk_label(h, "", FONT_S, C_TEXT); lv_obj_set_width(g_eStop, 46); lv_obj_set_style_text_align(g_eStop, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_pos(g_eStop, 502, 40);
+  mk_btn(h, LV_SYMBOL_PLUS, 550, 30, 44, 38, C_BLUE, C_WHITE, FONT_S, edit_stop_cb, (void *)(intptr_t)1);
+  l = mk_label(h, "AT THE WEIGHT", FONT_S, C_DIM); lv_obj_set_pos(l, 620, 8);
+  g_eDump = mk_btn(h, "Dump", 620, 30, 110, 38, C_BTN, C_TEXT, FONT_S, edit_atweight_cb, (void *)(intptr_t)0);
+  g_eRamp = mk_btn(h, "Ramp down", 736, 30, 120, 38, C_BLUE, C_WHITE, FONT_S, edit_atweight_cb, (void *)(intptr_t)1);
+  g_eSave = mk_btn(h, "SAVE", 874, 14, 116, 50, C_GREEN, C_WHITE, FONT_M, edit_save_cb, NULL);
+
+  lv_obj_t *gc = mk_card(page, 10, 96, 1004, 250);
+  g_editGraph.box = mk_plain(gc, 0, 6, 1004, 240, C_CARD, LV_OPA_TRANSP);
+  g_editGraph.w = 1000; g_editGraph.h = 240;
+  g_eMsg = mk_label(gc, "", FONT_XS, C_RED);
+  lv_obj_align(g_eMsg, LV_ALIGN_TOP_RIGHT, -16, 8);
+
+  lv_obj_t *sc = mk_card(page, 10, 356, 1004, 170);
+  l = mk_label(sc, "STEPS   (tap one to change it, swipe for more)", FONT_S, C_DIM); lv_obj_set_pos(l, 16, 10);
+  g_eCards = lv_obj_create(sc);
+  lv_obj_set_pos(g_eCards, 0, 36);
+  lv_obj_set_size(g_eCards, 1002, 132);
+  lv_obj_set_style_bg_opa(g_eCards, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(g_eCards, 0, 0);
+  lv_obj_set_style_pad_hor(g_eCards, 12, 0);
+  lv_obj_set_style_pad_ver(g_eCards, 2, 0);
+  lv_obj_set_style_pad_column(g_eCards, 12, 0);
+  lv_obj_set_flex_flow(g_eCards, LV_FLEX_FLOW_ROW);
+  lv_obj_set_scroll_dir(g_eCards, LV_DIR_HOR);
+  lv_obj_set_scrollbar_mode(g_eCards, LV_SCROLLBAR_MODE_OFF);
+
+  build_step_panel();
+  build_keyboard();
+}
+
+// The Profiles page has opened: fetch the list (and the chosen profile)
+static void profiles_on_show() {
+  g_pendingOp = 0;
+  g_deleteArmed = false;
+  if (g_pMsg) set_text(g_pMsg, "");
+  net_request_profile_list();
+  if (g_listSel[0]) net_request_profile(g_listSel);
+}
+
+// Every tick while a profile page is open: new data from the machine, and the
+// result of a save, delete or select.
+static void profiles_tick() {
+  if (g_curPage != PAGE_PROFILES && g_curPage != PAGE_EDITOR) return;
+  static ProfileList l;
+  if (net_get_profile_list(l, g_plistVersion)) {
+    g_plist = l;
+    g_plistVersion = l.version;
+    if (!g_listSelSet) {                                        // first time: the profile in use
+      g_listSelSet = true;
+      snprintf(g_listSel, sizeof(g_listSel), "%s", g_plist.selected);
+      g_detailValid = false;
+      if (g_listSel[0]) net_request_profile(g_listSel);
+    }
+    if (g_curPage == PAGE_PROFILES) { rebuild_list(); show_detail(); }
+  }
+  static ProfileData p;
+  if (net_get_profile(p, g_detailVersion) && strcmp(p.name, g_listSel) == 0) {
+    g_detail = p;
+    g_detailValid = true;
+    if (g_curPage == PAGE_PROFILES) show_detail();
+  }
+  if (g_deleteArmed && lv_tick_elaps(g_deleteArmedAt) > 3000) {   // the second tap did not come
+    g_deleteArmed = false;
+    lv_label_set_text(btn_label(g_btnDelete), "DELETE");
+  }
+  if (!g_pendingOp) return;
+  char why[96];
+  const int st = net_profile_status(why, sizeof(why));
+  if (st == PROF_BUSY || st == PROF_IDLE) return;
+  const int op = g_pendingOp;
+  g_pendingOp = 0;
+  net_clear_profile_status();
+  if (st == PROF_FAILED) {
+    char b[128];
+    snprintf(b, sizeof(b), "Not done: %s", why);
+    set_text(op == 1 ? g_eMsg : g_pMsg, b);
+    return;
+  }
+  if (op == 1) {                                                // saved: back to the list, on it
+    snprintf(g_listSel, sizeof(g_listSel), "%s", g_edit.name);
+    g_detail = g_edit;
+    g_detailValid = true;
+    set_text(g_eMsg, "");
+    show_page(PAGE_PROFILES);
+    if (g_pMsg) set_text(g_pMsg, "");
+  } else if (op == 2) {                                         // deleted: back to Classic in the list
+    g_listSel[0] = 0;
+    g_detailValid = false;
   }
 }
 
@@ -1293,6 +2209,7 @@ static void ui_tick(lv_timer_t *t) {
   bool online = net_get_data(d);
   int link = net_link_state();
   alerts_tick(online, link);
+  profiles_tick();
 
   // connection indicator and banner (red strip of the machine's active errors while online)
   if (online) {

@@ -104,6 +104,14 @@ static bool pollValues() {
   const char* src    = doc["scaleSource"] | "";
   d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : 0;
 
+  JsonObject prof    = doc["profile"];
+  strncpy(d.profileName, prof["name"] | "", sizeof(d.profileName) - 1);
+  d.profileName[sizeof(d.profileName) - 1] = 0;
+  d.profileStep      = prof["step"] | 0;
+  d.profileSteps     = prof["steps"] | 0;
+  d.profileTargetBar = prof["targetBar"] | 0.0f;
+  if (d.profileName[0]) d.targetweight = prof["stopAtWeightG"] | 0.0f;   // a profile's own stop weight
+
   d.online = true;
   lock();
   d.seq = ++g_seq;
@@ -211,6 +219,166 @@ static void saveConfig() {
   if (ok) loadConfig();                         // refresh our copy
 }
 
+// ------------------------------------------------------ pressure profiles ----
+static volatile bool g_profListReq = false;
+static ProfileList   g_profList;
+static volatile bool g_profGetReq = false;
+static char          g_profGetName[PROFILE_NAME_MAX + 1];
+static ProfileData   g_profGot;
+static uint32_t      g_profGotVersion = 0;
+enum { OP_NONE = 0, OP_SAVE, OP_DELETE, OP_SELECT };
+static volatile int  g_profOp = OP_NONE;
+static ProfileData   g_profToSave;
+static char          g_profOpName[PROFILE_NAME_MAX + 1];
+static volatile int  g_profStatus = PROF_IDLE;
+static char          g_profMessage[96] = "";
+
+// "Bloom 10 to 7" -> "Bloom%2010%20to%207" (names are letters, digits, space . - _)
+static String urlEncode(const char* s) {
+  String out;
+  for (; *s; s++) {
+    if (isalnum((unsigned char)*s) || *s == '.' || *s == '-' || *s == '_') out += *s;
+    else { char b[4]; snprintf(b, sizeof(b), "%%%02X", (unsigned char)*s); out += b; }
+  }
+  return out;
+}
+
+// Any request, keeping the machine's answer (for its error message). Returns the HTTP code.
+static int httpRequest(const char* method, const String& path, const String* json, String* bodyOut) {
+  if (!g_haveIp) return -1;
+  HTTPClient http;
+  http.setConnectTimeout(HTTP_TIMEOUT_MS);
+  http.setTimeout(4000);                       // a save writes to the machine's SD card
+  http.setReuse(false);
+  if (!http.begin("http://" + g_ip.toString() + path)) return -1;
+  if (json) http.addHeader("Content-Type", "application/json");
+  int code = http.sendRequest(method, json ? *json : String());
+  if (bodyOut && code > 0) *bodyOut = http.getString();
+  http.end();
+  return code;
+}
+
+static void finishOp(int code, const String& body, const char* okText) {
+  lock();
+  if (code == 200) {
+    g_profStatus = PROF_OK;
+    snprintf(g_profMessage, sizeof(g_profMessage), "%s", okText);
+  } else {
+    DynamicJsonDocument doc(256);
+    const char* why = (deserializeJson(doc, body) == DeserializationError::Ok) ? (doc["error"] | "") : "";
+    if (!why[0]) why = code < 0 ? "machine not reachable" : "the machine said no";
+    g_profStatus = PROF_FAILED;
+    snprintf(g_profMessage, sizeof(g_profMessage), "%s", why);
+  }
+  unlock();
+}
+
+static void loadProfileList() {
+  String body;
+  if (httpRequest("GET", "/api/profiles", nullptr, &body) != 200) return;
+  DynamicJsonDocument doc(4096);
+  if (deserializeJson(doc, body)) return;
+  static ProfileList l;                        // large: kept off the task's stack
+  l = ProfileList();
+  copyText(l.selected, sizeof(l.selected), doc["selected"] | "");
+  for (JsonVariant v : doc["profiles"].as<JsonArray>()) {
+    if (l.count >= PROFILE_LIST_MAX) break;
+    copyText(l.names[l.count++], PROFILE_NAME_MAX + 1, v | "");
+  }
+  lock();
+  l.version = g_profList.version + 1;
+  g_profList = l;
+  unlock();
+}
+
+static bool parseProfile(const String& body, ProfileData& p) {
+  DynamicJsonDocument doc(8192);
+  if (deserializeJson(doc, body)) return false;
+  p = ProfileData();
+  copyText(p.name, sizeof(p.name), doc["name"] | "");
+  p.temperatureC     = doc["temperatureC"] | 93.0f;
+  p.stopAtWeightG    = doc["stopAtWeightG"] | 0.0f;
+  p.rampDownAtWeight = strcmp(doc["atWeight"] | "dump", "rampDown") == 0;
+  for (JsonObject o : doc["steps"].as<JsonArray>()) {
+    if (p.stepCount >= PROFILE_MAX_STEPS) break;
+    ProfileStep& s = p.steps[p.stepCount++];
+    copyText(s.name, sizeof(s.name), o["name"] | "");
+    s.pumpOff          = strcmp(o["pump"] | "on", "off") == 0;
+    s.pressureBar      = o["pressureBar"] | 9.0f;
+    s.ramp             = strcmp(o["transition"] | "jump", "ramp") == 0;
+    s.seconds          = o["seconds"] | 10;
+    s.untilPressureBar = o["untilPressureBar"] | 0.0f;
+    s.untilWeightG     = o["untilWeightG"] | 0.0f;
+  }
+  return true;
+}
+
+static String profileJson(const ProfileData& p) {
+  DynamicJsonDocument doc(8192);
+  doc["name"] = p.name;
+  doc["temperatureC"] = p.temperatureC;
+  doc["stopAtWeightG"] = p.stopAtWeightG;
+  doc["atWeight"] = p.rampDownAtWeight ? "rampDown" : "dump";
+  JsonArray steps = doc.createNestedArray("steps");
+  for (int i = 0; i < p.stepCount; i++) {
+    const ProfileStep& s = p.steps[i];
+    JsonObject o = steps.createNestedObject();
+    if (s.name[0]) o["name"] = s.name;
+    if (s.pumpOff) o["pump"] = "off";
+    else { o["pressureBar"] = s.pressureBar; o["transition"] = s.ramp ? "ramp" : "jump"; }
+    o["seconds"] = s.seconds;
+    if (s.untilPressureBar > 0) o["untilPressureBar"] = s.untilPressureBar;
+    if (s.untilWeightG > 0) o["untilWeightG"] = s.untilWeightG;
+  }
+  String out;
+  serializeJson(doc, out);
+  return out;
+}
+
+static void processProfiles() {
+  if (g_profGetReq) {
+    g_profGetReq = false;
+    char name[PROFILE_NAME_MAX + 1];
+    lock(); memcpy(name, g_profGetName, sizeof(name)); unlock();
+    String body;
+    static ProfileData p;
+    if (httpRequest("GET", "/api/profile?name=" + urlEncode(name), nullptr, &body) == 200 && parseProfile(body, p)) {
+      lock(); g_profGot = p; g_profGotVersion++; unlock();
+    }
+  }
+
+  const int op = g_profOp;
+  if (op != OP_NONE) {
+    g_profOp = OP_NONE;
+    String body;
+    int code;
+    if (op == OP_SAVE) {
+      static ProfileData p;
+      lock(); p = g_profToSave; unlock();
+      const String json = profileJson(p);
+      code = httpRequest("POST", "/api/profile", &json, &body);
+      finishOp(code, body, "Saved");
+    } else {
+      char name[PROFILE_NAME_MAX + 1];
+      lock(); memcpy(name, g_profOpName, sizeof(name)); unlock();
+      if (op == OP_DELETE) {
+        code = httpRequest("DELETE", "/api/profile?name=" + urlEncode(name), nullptr, &body);
+        finishOp(code, body, "Deleted");
+      } else {
+        DynamicJsonDocument doc(128);
+        doc["name"] = name;
+        String json;
+        serializeJson(doc, json);
+        code = httpRequest("POST", "/api/profiles/select", &json, &body);
+        finishOp(code, body, "In use");
+      }
+    }
+    if (code == 200) { loadProfileList(); pollValues(); }   // show the change straight away
+  }
+
+  if (g_profListReq) { g_profListReq = false; loadProfileList(); }
+}
+
 // ----------------------------------------------------------- connection ----
 static void wifiEnsure() {
   if (WiFi.status() == WL_CONNECTED) return;
@@ -272,6 +440,7 @@ static void netTask(void*) {
     }
 
     processCommands();
+    processProfiles();
 
     if (g_cfgLoadRequested) { g_cfgLoadRequested = false; loadConfig(); }
     if (g_saveRequested)    { g_saveRequested = false; saveConfig(); }
@@ -364,3 +533,56 @@ void net_info(char* buf, size_t n) {
 }
 
 void net_pause(bool p) { g_paused = p; }
+
+// ---- pressure profiles ----
+void net_request_profile_list() { g_profListReq = true; }
+
+bool net_get_profile_list(ProfileList& out, uint32_t lastVersion) {
+  lock();
+  bool newer = g_profList.version != lastVersion;
+  if (newer) out = g_profList;
+  unlock();
+  return newer;
+}
+
+void net_request_profile(const char* name) {
+  lock();
+  strncpy(g_profGetName, name, PROFILE_NAME_MAX);
+  g_profGetName[PROFILE_NAME_MAX] = 0;
+  unlock();
+  g_profGetReq = true;
+}
+
+bool net_get_profile(ProfileData& out, uint32_t& version) {
+  lock();
+  bool newer = g_profGotVersion != version;
+  if (newer) { out = g_profGot; version = g_profGotVersion; }
+  unlock();
+  return newer;
+}
+
+static void startOp(int op, const char* name) {
+  lock();
+  if (name) { strncpy(g_profOpName, name, PROFILE_NAME_MAX); g_profOpName[PROFILE_NAME_MAX] = 0; }
+  g_profStatus = PROF_BUSY;
+  g_profMessage[0] = 0;
+  unlock();
+  g_profOp = op;
+}
+
+void net_save_profile(const ProfileData& p) {
+  lock(); g_profToSave = p; unlock();
+  startOp(OP_SAVE, nullptr);
+}
+void net_delete_profile(const char* name) { startOp(OP_DELETE, name); }
+void net_select_profile(const char* name) { startOp(OP_SELECT, name); }
+
+int net_profile_status(char* message, size_t n) {
+  lock();
+  int s = g_profStatus;
+  if (message && n) { strncpy(message, g_profMessage, n - 1); message[n - 1] = 0; }
+  unlock();
+  return s;
+}
+
+void net_clear_profile_status() { lock(); g_profStatus = PROF_IDLE; g_profMessage[0] = 0; unlock(); }
