@@ -5,7 +5,7 @@
 //   GET  /api/status    the live values, every POLL_INTERVAL_MS
 //   GET  /api/alerts    errors, heads-ups and good news, once a second
 //   POST /api/adjust    {"parameter":"brewTempC","delta":1}
-//   POST /api/command   {"command":"tare"}  (steamOn, steamOff, pumpPause, pumpResume, tare)
+//   POST /api/command   {"command":"tare"}  (steamOn, steamOff, tare)
 //   GET  /api/config    the saved settings
 //   POST /api/config    save only the settings the screen edits (never the Wi-Fi details)
 #pragma once

@@ -162,8 +162,7 @@ static lv_obj_t *g_chart;
 static lv_chart_series_t *g_serP, *g_serW, *g_serT, *g_serTemp, *g_serTempT;
 static lv_obj_t *g_lblTimer, *g_lblPump;
 static lv_obj_t *g_lblInfo[4];
-static lv_obj_t *g_btnTare, *g_btnBrew, *g_btnSteam, *g_btnPause, *g_lblPause;
-static bool      g_paused = false;
+static lv_obj_t *g_btnTare, *g_btnBrew, *g_btnSteam;
 
 // Controls page
 #define N_CTL 6
@@ -356,15 +355,6 @@ static void brew_cb(lv_event_t *e) {
 }
 static void steam_cb(lv_event_t *e) {
   if (lv_event_get_code(e) == LV_EVENT_CLICKED) net_send_command("steamOn");
-}
-
-static void pause_cb(lv_event_t *e) {
-  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-  g_paused = !g_paused;
-  net_send_command(g_paused ? "pumpPause" : "pumpResume");
-  lv_label_set_text(g_lblPause, g_paused ? "RESUME PUMP" : "PAUSE PUMP");
-  lv_obj_set_style_bg_color(g_btnPause, g_paused ? C_RED : C_BTN, 0);
-  lv_obj_set_style_text_color(g_lblPause, g_paused ? C_WHITE : C_TEXT, 0);
 }
 
 static void show_page(int idx) {
@@ -594,8 +584,9 @@ static void build_brew_page(lv_obj_t *page) {
   g_btnTare = mk_btn(c6, "TARE", 12, 12, 250, 66, C_BLUE, C_WHITE, FONT_L, tare_cb, NULL);
   g_btnBrew = mk_btn(c6, "BREW", 12, 88, 121, 52, C_GREEN, C_WHITE, FONT_M, brew_cb, NULL);
   g_btnSteam = mk_btn(c6, "STEAM", 141, 88, 121, 52, C_BTN, C_TEXT, FONT_M, steam_cb, NULL);
-  g_btnPause = mk_btn(c6, "PAUSE PUMP", 12, 150, 250, 52, C_BTN, C_TEXT, FONT_M, pause_cb, NULL);
-  g_lblPause = btn_label(g_btnPause);
+  // where Pause Pump was (removed 2026-12-03: the control loop turned the pump straight
+  // back on, so it never worked)
+  mk_btn(c6, "PROFILES", 12, 150, 250, 52, C_BTN, C_TEXT, FONT_M, open_profiles_cb, NULL);
 }
 
 // ------------------------------------------------------- controls page -----
