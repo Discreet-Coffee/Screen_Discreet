@@ -19,6 +19,14 @@ button presses to the machine.
   - ArduinoJson 7.4.3
   - Screen Libs (the Waveshare display, touch and I2C drivers)
 
+### Machine still on version 1?
+
+This version needs Discreet V2 on the machine. For a machine running **Discreet
+version 1**, use the tag **`v1-compatible`** (backwards compatible with v1):
+[download it as a ZIP](https://github.com/Discreet-Coffee/Screen_Discreet/archive/refs/tags/v1-compatible.zip),
+or on GitHub choose **Tags → v1-compatible**. It has everything except the alert
+pop-ups, which need V2. Its own README has the build steps.
+
 ## Board settings (Arduino IDE, Tools menu)
 
 | Setting | Value |
