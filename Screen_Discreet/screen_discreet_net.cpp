@@ -103,6 +103,13 @@ static bool pollValues() {
   d.steaming         = doc["steaming"] | false;
   const char* src    = doc["scaleSource"] | "";
   d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : 0;
+  const char* shotSt = doc["shotState"] | "idle";
+  const bool brewOn  = doc["brewSwitchOn"] | false;
+  d.scaleHold        = brewOn && strcmp(shotSt, "hold") == 0;
+  d.scaleWaiting     = doc["scaleWaiting"] | false;
+  d.flushMode        = doc["flushMode"] | false;
+  d.brewOn           = brewOn;
+  d.weightStopOff    = brewOn && !d.scaleHold && d.weightSource > 0 && strcmp(doc["scaleTrust"] | "", "ignored") == 0;
 
   JsonObject prof    = doc["profile"];
   strncpy(d.profileName, prof["name"] | "", sizeof(d.profileName) - 1);

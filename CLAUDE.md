@@ -56,8 +56,7 @@ profile calls in `screen_discreet_net.cpp`.
 
 The setting limits come from the machine (`/api/limits`, read once it is found; the same
 values are built in as a fallback). The Defaults page has a scale calibration card that
-always uses 400 g. The Brew page has no Pause button (it never worked mid-shot); its
-place is a Profiles button.
+always uses 400 g. The Brew page has PROFILES at the top and TARE and FLUSH at the bottom (Pause never worked mid-shot and is gone). Flush mode is a full-screen card (`flush_` code in `screen_discreet_ui.cpp`); error E10 gets a CONTINUE WITH SHOT button in the pop-up.
 
 ## Open work
 

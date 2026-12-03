@@ -15,7 +15,8 @@ Profiles.)*
 - **Brew:**
   - temperature, pressure, weight and the shot graph;
   - the shot timer and pump power;
-  - **Tare**, **Brew**, **Steam** and **Profiles** buttons (Profiles is greyed out while steaming).
+  - **Profiles** (greyed out while steaming), **Brew**, **Steam**, **Tare** and **Flush** buttons. Flush fills the screen with "Flush mode on": the brew switch then just runs the pump, with no scale, profile or shot checks, until you tap Stop flush mode.
+  - The weight card shows DISABLED with no scale, ZEROING SCALE... while the scale is checked before the pump starts, and NO WEIGHT STOP when a shot runs without it. If the scale will not zero, error E10 pops up with a Continue with shot button.
 
   The blue "Profile" line shows the profile in use (tap it to change it). During a profile shot, the card shows which step is running.
 - **Controls:**

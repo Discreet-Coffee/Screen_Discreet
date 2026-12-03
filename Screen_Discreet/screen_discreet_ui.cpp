@@ -357,6 +357,71 @@ static void steam_cb(lv_event_t *e) {
   if (lv_event_get_code(e) == LV_EVENT_CLICKED) net_send_command("steamOn");
 }
 
+// ---- flush mode: a full-screen card; the brew switch just runs the pump ----
+static lv_obj_t *g_flushOv = NULL, *g_flushState = NULL;
+static uint32_t  g_flushTapAt = 0;       // the machine's answer is ignored for a moment after a tap
+static bool      g_flushWanted = false;
+
+static void flush_show(bool on) {
+  if (!g_flushOv) return;
+  if (on) lv_obj_clear_flag(g_flushOv, LV_OBJ_FLAG_HIDDEN);
+  else    lv_obj_add_flag(g_flushOv, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void flush_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  net_send_command("flushOn");
+  g_flushWanted = true;
+  g_flushTapAt = lv_tick_get();
+  flush_show(true);
+}
+
+static void flush_stop_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  net_send_command("flushOff");
+  g_flushWanted = false;
+  g_flushTapAt = lv_tick_get();
+  flush_show(false);
+}
+
+static void flush_build() {
+  g_flushOv = lv_obj_create(lv_layer_top());
+  lv_obj_set_pos(g_flushOv, 0, 0);
+  lv_obj_set_size(g_flushOv, SCR_W, SCR_H);
+  lv_obj_set_style_bg_color(g_flushOv, C_BG, 0);
+  lv_obj_set_style_bg_opa(g_flushOv, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(g_flushOv, 0, 0);
+  lv_obj_set_style_radius(g_flushOv, 0, 0);
+  lv_obj_clear_flag(g_flushOv, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_t *t = mk_label(g_flushOv, "FLUSH MODE ON", FONT_XL, C_BLUE);
+  lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 90);
+  lv_obj_t *m = mk_label(g_flushOv,
+      "Turn the brew switch on to flush the group head.\n"
+      "The pump runs until you turn it off.\n"
+      "No scale, no profile and no shot checks while this is on.", FONT_M, C_TEXT);
+  lv_obj_set_style_text_align(m, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(m, LV_ALIGN_TOP_MID, 0, 180);
+  g_flushState = mk_label(g_flushOv, "", FONT_L, C_AMBER);
+  lv_obj_set_width(g_flushState, 600);
+  lv_obj_set_style_text_align(g_flushState, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(g_flushState, LV_ALIGN_TOP_MID, 0, 310);
+  lv_obj_t *b = mk_btn(g_flushOv, "STOP FLUSH MODE", 0, 0, 420, 90, C_RED, C_WHITE, FONT_L, flush_stop_cb, NULL);
+  lv_obj_align(b, LV_ALIGN_BOTTOM_MID, 0, -60);
+  lv_obj_add_flag(g_flushOv, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Follows the machine (so a restart, which ends flush mode, closes the card).
+static void flush_tick(const MachineData &d, bool online) {
+  if (!g_flushOv) return;
+  if (online && lv_tick_elaps(g_flushTapAt) > 2000) g_flushWanted = d.flushMode;
+  flush_show(g_flushWanted);
+  if (!g_flushWanted) return;
+  char b[40];
+  if (online && d.brewOn) snprintf(b, sizeof(b), "Flushing  %d s", d.actime);
+  else                    snprintf(b, sizeof(b), "Brew switch off");
+  set_text(g_flushState, b);
+}
+
 static void show_page(int idx) {
   g_curPage = idx;
 
@@ -581,12 +646,12 @@ static void build_brew_page(lv_obj_t *page) {
   lv_obj_add_event_cb(g_lblInfo[3], open_profiles_cb, LV_EVENT_CLICKED, NULL);
 
   lv_obj_t *c6 = mk_card(page, 740, 312, 274, 214);
-  g_btnTare = mk_btn(c6, "TARE", 12, 12, 250, 66, C_BLUE, C_WHITE, FONT_L, tare_cb, NULL);
+  g_btnProf = mk_btn(c6, "PROFILES", 12, 12, 250, 66, C_BLUE, C_WHITE, FONT_L, open_profiles_cb, NULL);
   g_btnBrew = mk_btn(c6, "BREW", 12, 88, 121, 52, C_GREEN, C_WHITE, FONT_M, brew_cb, NULL);
   g_btnSteam = mk_btn(c6, "STEAM", 141, 88, 121, 52, C_BTN, C_TEXT, FONT_M, steam_cb, NULL);
-  // where Pause Pump was (removed 2026-12-03: the control loop turned the pump straight
-  // back on, so it never worked)
-  g_btnProf = mk_btn(c6, "PROFILES", 12, 150, 250, 52, C_BLUE, C_WHITE, FONT_M, open_profiles_cb, NULL);
+  // PROFILES at the top; TARE and FLUSH where Pause Pump was (removed 2026-12-03)
+  g_btnTare = mk_btn(c6, "TARE", 12, 150, 121, 52, C_BTN, C_TEXT, FONT_M, tare_cb, NULL);
+  mk_btn(c6, "FLUSH", 141, 150, 121, 52, C_BTN, C_TEXT, FONT_M, flush_cb, NULL);
 }
 
 // ------------------------------------------------------- controls page -----
@@ -1077,8 +1142,19 @@ static void update_brew(const MachineData &d, bool shotActive) {
     char b[40];
     snprintf(b, sizeof(b), "target %.0f g", (double)d.targetweight);
     set_text(g_lblWeightSub, b);
-    set_text(g_lblSrc, "NO SCALE");
+    set_text(g_lblSrc, "DISABLED");                 // no scale fitted, or it stopped answering
     lv_obj_set_style_text_color(g_lblSrc, C_DIM, 0);
+  }
+  // during a shot the label says what the scale is doing
+  if (d.scaleWaiting) {
+    set_text(g_lblSrc, "SCALE PROBLEM");
+    lv_obj_set_style_text_color(g_lblSrc, C_RED, 0);
+  } else if (d.scaleHold) {
+    set_text(g_lblSrc, "ZEROING SCALE...");
+    lv_obj_set_style_text_color(g_lblSrc, C_AMBER, 0);
+  } else if (d.weightStopOff) {
+    set_text(g_lblSrc, "NO WEIGHT STOP");
+    lv_obj_set_style_text_color(g_lblSrc, C_AMBER, 0);
   }
 
   {
@@ -1481,7 +1557,7 @@ static void show_detail() {
     const ProfileStep &s = g_detail.steps[i];
     char line[96], st[72];
     step_text(s, st, sizeof(st), false);
-    snprintf(line, sizeof(line), "%s%d  %s%s%s", i ? "\n" : "", i + 1, s.name, s.name[0] ? "   " : "", st);
+    snprintf(line, sizeof(line), "%sStep %d   %s", i ? "\n" : "", i + 1, st);   // numbered, never named
     strncat(steps, line, sizeof(steps) - strlen(steps) - 1);
   }
   if (shown < g_detail.stepCount) {
@@ -1514,6 +1590,7 @@ static void step_card_cb(lv_event_t *e) {
     if (g_edit.stepCount >= PROFILE_MAX_STEPS) return;
     ProfileStep s;
     if (g_edit.stepCount > 0) { s = g_edit.steps[g_edit.stepCount - 1]; s.name[0] = 0; s.untilPressureBar = 0; s.untilWeightG = 0; }
+    s.seconds = 10;                              // a new step always starts at 10 s
     g_edit.steps[g_edit.stepCount++] = s;
     refresh_editor();
     open_step_panel(g_edit.stepCount - 1);
@@ -1549,7 +1626,7 @@ static void rebuild_cards() {
     lv_obj_set_style_border_width(c, sel ? 3 : 1, 0);
     lv_obj_set_style_border_color(c, sel ? C_BLUE : C_BORDER, 0);
     char t[48];
-    snprintf(t, sizeof(t), "STEP %d%s%s", i + 1, s.name[0] ? ": " : "", s.name);
+    snprintf(t, sizeof(t), "STEP %d", i + 1);   // steps are numbered, never named
     lv_obj_t *tl = mk_label(c, t, FONT_XS, sel ? C_BLUE : C_DIM);
     lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);
     lv_obj_set_width(tl, 156);
@@ -1981,18 +2058,20 @@ static void build_editor_page(lv_obj_t *page) {
   lv_obj_set_width(g_eName, 228);
   lv_obj_align(g_eName, LV_ALIGN_LEFT_MID, 10, 0);
 
-  l = mk_label(h, "TEMP " DEG "C", FONT_S, C_DIM); lv_obj_set_pos(l, 292, 8);
-  mk_btn(h, LV_SYMBOL_MINUS, 292, 30, 44, 38, C_BTN, C_TEXT, FONT_S, edit_temp_cb, (void *)(intptr_t)-1);
-  g_eTemp = mk_label(h, "", FONT_S, C_TEXT); lv_obj_set_width(g_eTemp, 46); lv_obj_set_style_text_align(g_eTemp, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_pos(g_eTemp, 338, 40);
-  mk_btn(h, LV_SYMBOL_PLUS, 386, 30, 44, 38, C_BLUE, C_WHITE, FONT_S, edit_temp_cb, (void *)(intptr_t)1);
-  l = mk_label(h, "STOP AT g", FONT_S, C_DIM); lv_obj_set_pos(l, 456, 8);
-  mk_btn(h, LV_SYMBOL_MINUS, 456, 30, 44, 38, C_BTN, C_TEXT, FONT_S, edit_stop_cb, (void *)(intptr_t)-1);
-  g_eStop = mk_label(h, "", FONT_S, C_TEXT); lv_obj_set_width(g_eStop, 46); lv_obj_set_style_text_align(g_eStop, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_pos(g_eStop, 502, 40);
-  mk_btn(h, LV_SYMBOL_PLUS, 550, 30, 44, 38, C_BLUE, C_WHITE, FONT_S, edit_stop_cb, (void *)(intptr_t)1);
-  l = mk_label(h, "AT THE WEIGHT", FONT_S, C_DIM); lv_obj_set_pos(l, 620, 8);
-  g_eDump = mk_btn(h, "Dump", 620, 30, 110, 38, C_BTN, C_TEXT, FONT_S, edit_atweight_cb, (void *)(intptr_t)0);
-  g_eRamp = mk_btn(h, "Ramp down", 736, 30, 120, 38, C_BLUE, C_WHITE, FONT_S, edit_atweight_cb, (void *)(intptr_t)1);
-  g_eSave = mk_btn(h, "SAVE", 874, 14, 116, 50, C_GREEN, C_WHITE, FONT_M, edit_save_cb, NULL);
+  // each label is centred over the controls it names; - value + sit close together
+  l = mk_label(h, "TEMP " DEG "C", FONT_S, C_DIM); lv_obj_set_width(l, 128); lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_pos(l, 290, 8);
+  mk_btn(h, LV_SYMBOL_MINUS, 290, 30, 44, 38, C_BTN, C_TEXT, FONT_S, edit_temp_cb, (void *)(intptr_t)-1);
+  g_eTemp = mk_label(h, "", FONT_S, C_TEXT); lv_obj_set_width(g_eTemp, 40); lv_obj_set_style_text_align(g_eTemp, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_pos(g_eTemp, 334, 40);
+  mk_btn(h, LV_SYMBOL_PLUS, 374, 30, 44, 38, C_BLUE, C_WHITE, FONT_S, edit_temp_cb, (void *)(intptr_t)1);
+  l = mk_label(h, "STOP AT g", FONT_S, C_DIM); lv_obj_set_width(l, 128); lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_pos(l, 444, 8);
+  mk_btn(h, LV_SYMBOL_MINUS, 444, 30, 44, 38, C_BTN, C_TEXT, FONT_S, edit_stop_cb, (void *)(intptr_t)-1);
+  g_eStop = mk_label(h, "", FONT_S, C_TEXT); lv_obj_set_width(g_eStop, 40); lv_obj_set_style_text_align(g_eStop, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_pos(g_eStop, 488, 40);
+  mk_btn(h, LV_SYMBOL_PLUS, 528, 30, 44, 38, C_BLUE, C_WHITE, FONT_S, edit_stop_cb, (void *)(intptr_t)1);
+  l = mk_label(h, "AT THE WEIGHT", FONT_S, C_DIM); lv_obj_set_width(l, 222); lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_pos(l, 598, 8);
+  g_eDump = mk_btn(h, "Dump", 598, 30, 98, 38, C_BTN, C_TEXT, FONT_S, edit_atweight_cb, (void *)(intptr_t)0);
+  g_eRamp = mk_btn(h, "Ramp down", 702, 30, 118, 38, C_BLUE, C_WHITE, FONT_S, edit_atweight_cb, (void *)(intptr_t)1);
+  mk_btn(h, "BACK", 834, 14, 74, 50, C_BTN, C_TEXT, FONT_M, open_profiles_cb, NULL);   // back to the list, changes dropped
+  g_eSave = mk_btn(h, "SAVE", 916, 14, 74, 50, C_GREEN, C_WHITE, FONT_M, edit_save_cb, NULL);
 
   lv_obj_t *gc = mk_card(page, 10, 96, 1004, 250);
   g_editGraph.box = mk_plain(gc, 0, 6, 1004, 240, C_CARD, LV_OPA_TRANSP);
@@ -2101,7 +2180,7 @@ static void profiles_tick() {
 #define KEY_NO_WIFI            0xFFFFFF01u
 #define KEY_NO_MACHINE         0xFFFFFF02u
 
-struct PopupItem { uint32_t key; char code[16]; char title[48]; char advice[224]; bool latched; };
+struct PopupItem { uint32_t key; char code[16]; char title[48]; char advice[224]; bool latched; bool scale; };   // scale: E10, with Continue
 static PopupItem g_popQ[6];
 static int       g_popN = 0;
 static AlertInfo g_msgQ[6];
@@ -2115,7 +2194,7 @@ static bool      g_alertFirst = true;
 static MachineAlerts g_al;
 static uint32_t  g_offlineSince = 0;
 static bool      g_screenAlertQueued = false;
-static lv_obj_t *g_popOv, *g_popCode, *g_popTitle, *g_popAdvice, *g_popNote;
+static lv_obj_t *g_popOv, *g_popCode, *g_popTitle, *g_popAdvice, *g_popNote, *g_popOk, *g_popContinue;
 static lv_obj_t *g_msgBox, *g_msgLbl;
 
 static bool alert_dismissed(uint32_t key) {
@@ -2138,6 +2217,11 @@ static void popup_show_next() {
   set_text(g_popTitle, p.title);
   set_text(g_popAdvice, p.advice);
   set_text(g_popNote, p.latched ? "Locked until the machine is switched off and on." : "");
+  // E10 (scale problem): OK on the left, CONTINUE WITH SHOT on the right
+  lv_obj_set_pos(g_popOk, p.scale ? 40 : 220, 262);
+  lv_obj_set_width(g_popOk, p.scale ? 180 : 200);
+  if (p.scale) lv_obj_clear_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
+  else         lv_obj_add_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(g_popOv, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -2156,11 +2240,21 @@ static void popup_queue(uint32_t key, const char *code, const char *title, const
   snprintf(p.title, sizeof(p.title), "%s", title);
   snprintf(p.advice, sizeof(p.advice), "%s", advice);
   p.latched = latched;
+  p.scale = strcmp(code, "ERROR E10") == 0;
   if (g_popN == 1) popup_show_next();
 }
 
 static void popup_ok_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_popN == 0) return;
+  alert_remember(g_popQ[0].key);
+  popup_remove(0);
+  popup_show_next();
+}
+
+// E10: start the pump without the scale (no weight stop for this shot)
+static void popup_continue_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_popN == 0) return;
+  net_send_command("continueShot");
   alert_remember(g_popQ[0].key);
   popup_remove(0);
   popup_show_next();
@@ -2221,7 +2315,9 @@ static void alerts_build() {
   lv_obj_align(g_popAdvice, LV_ALIGN_TOP_MID, 0, 106);
   g_popNote = mk_label(box, "", FONT_S, C_RED);
   lv_obj_align(g_popNote, LV_ALIGN_TOP_MID, 0, 214);
-  mk_btn(box, "OK", 220, 262, 200, 66, C_RED, C_WHITE, FONT_L, popup_ok_cb, NULL);
+  g_popOk = mk_btn(box, "OK", 220, 262, 200, 66, C_RED, C_WHITE, FONT_L, popup_ok_cb, NULL);
+  g_popContinue = mk_btn(box, "CONTINUE WITH SHOT", 240, 262, 360, 66, C_GREEN, C_WHITE, FONT_M, popup_continue_cb, NULL);
+  lv_obj_add_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(g_popOv, LV_OBJ_FLAG_HIDDEN);
 
   g_msgBox = lv_obj_create(lv_layer_top());
@@ -2300,6 +2396,17 @@ static void alerts_machine_tick() {
   }
   g_alertSeenId = g_al.lastId;
   g_alertFirst = false;
+
+  // E10 closes by itself once it is no longer active (brew switch off, or continued elsewhere)
+  for (int i = g_popN - 1; i >= 0; i--) {
+    if (!g_popQ[i].scale) continue;
+    bool still = false;
+    for (int k = 0; k < g_al.activeCount; k++) if (g_al.active[k].id == g_popQ[i].key) still = true;
+    if (!still) {
+      popup_remove(i);
+      if (i == 0) popup_show_next();
+    }
+  }
 }
 
 static void alerts_tick(bool online, int link) {
@@ -2316,6 +2423,7 @@ static void ui_tick(lv_timer_t *t) {
   profiles_tick();
   calib_tick();
   apply_limits();
+  flush_tick(d, online);
 
   // connection indicator and banner (red strip of the machine's active errors while online)
   if (online) {
@@ -2407,6 +2515,7 @@ void ui_init() {
   g_bannerLbl = mk_label(g_banner, "", FONT_M, C_WHITE);
   lv_obj_center(g_bannerLbl);
 
+  flush_build();     // under the alert pop-ups, so an error still shows on top
   alerts_build();
 
   g_lastActChange = lv_tick_get();

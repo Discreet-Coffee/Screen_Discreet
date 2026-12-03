@@ -5,7 +5,7 @@
 //   GET  /api/status    the live values, every POLL_INTERVAL_MS
 //   GET  /api/alerts    errors, heads-ups and good news, once a second
 //   POST /api/adjust    {"parameter":"brewTempC","delta":1}
-//   POST /api/command   {"command":"tare"}  (steamOn, steamOff, tare)
+//   POST /api/command   {"command":"tare"}  (steamOn, steamOff, tare, continueShot, flushOn, flushOff)
 //   GET  /api/config    the saved settings
 //   POST /api/config    save only the settings the screen edits (never the Wi-Fi details)
 #pragma once
@@ -22,6 +22,11 @@ struct MachineData {
   float    Kp = 0, Ki = 0, Kd = 0, steamSetpoint = 0;
   bool     scaleOn = false;
   int      weightSource = -1;   // -1 unknown, 0 none, 1 BLE scale, 2 load cell
+  bool     scaleHold = false;     // a shot is waiting for the scale to zero (pump off)
+  bool     scaleWaiting = false;  // error E10: the pump waits for "continueShot"
+  bool     weightStopOff = false; // this shot runs with no weight stop (scale ignored)
+  bool     flushMode = false;     // flush mode: the brew switch just runs the pump
+  bool     brewOn = false;        // the brew switch is on
   bool     steaming = false;
   // pressure profile: the selected one ("" = Classic), and during a profile shot the
   // step running (1-based, 0 otherwise), how many steps, and the target pressure now
