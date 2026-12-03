@@ -52,7 +52,14 @@ page's profile line opens the Profiles tab, and the Controls tiles a profile set
 greyed out. Code: the "pressure profiles" section of `screen_discreet_ui.cpp`, and the
 profile calls in `screen_discreet_net.cpp`.
 
+## Limits and calibration
+
+The setting limits come from the machine (`/api/limits`, read once it is found; the same
+values are built in as a fallback). The Defaults page has a scale calibration card that
+always uses 400 g. The Brew page has no Pause button (it never worked mid-shot); its
+place is a Profiles button.
+
 ## Open work
 
-Add a load cell calibrate screen, and match the screen's limits to `/api/limits` (the screen currently allows Kp to 500,
-steam to 170, offset to -30 and weight offset to 20, wider than the machine accepts).
+Update `preview_brew.png` (it shows the old tabs). Skorch will check the screen against
+`docs/machine_test_checklist.html` in the machine repo (sections P and S).

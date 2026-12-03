@@ -162,7 +162,7 @@ static lv_obj_t *g_chart;
 static lv_chart_series_t *g_serP, *g_serW, *g_serT, *g_serTemp, *g_serTempT;
 static lv_obj_t *g_lblTimer, *g_lblPump;
 static lv_obj_t *g_lblInfo[4];
-static lv_obj_t *g_btnTare, *g_btnBrew, *g_btnSteam;
+static lv_obj_t *g_btnTare, *g_btnBrew, *g_btnSteam, *g_btnProf;
 
 // Controls page
 #define N_CTL 6
@@ -171,7 +171,7 @@ static lv_obj_t *g_ctlArc[N_CTL];
 static lv_obj_t *g_ctlCard[N_CTL];            // to grey out the tiles a pressure profile sets
 static lv_obj_t *g_ctlBtn[N_CTL][2];
 static lv_obj_t *g_ctlProfCard = NULL, *g_ctlProfName = NULL;   // slot 8: "Profile in use"
-static lv_obj_t *g_lblMode, *g_btnBrew2, *g_btnSteam2;
+static lv_obj_t *g_lblMode, *g_btnBrew2, *g_btnSteam2, *g_btnProf2;
 
 // Config pages (Defaults + Tuning share one working copy and one Save)
 enum { F_KP, F_KI, F_KD, F_OFFSET, F_WOFFSET, F_SETPOINT, F_STEAM, F_TWEIGHT, N_FIELDS };
@@ -586,7 +586,7 @@ static void build_brew_page(lv_obj_t *page) {
   g_btnSteam = mk_btn(c6, "STEAM", 141, 88, 121, 52, C_BTN, C_TEXT, FONT_M, steam_cb, NULL);
   // where Pause Pump was (removed 2026-12-03: the control loop turned the pump straight
   // back on, so it never worked)
-  mk_btn(c6, "PROFILES", 12, 150, 250, 52, C_BTN, C_TEXT, FONT_M, open_profiles_cb, NULL);
+  g_btnProf = mk_btn(c6, "PROFILES", 12, 150, 250, 52, C_BLUE, C_WHITE, FONT_M, open_profiles_cb, NULL);
 }
 
 // ------------------------------------------------------- controls page -----
@@ -644,7 +644,7 @@ static void build_controls_page(lv_obj_t *page) {
   lv_obj_set_pos(g_ctlProfName, 16, 44);
   lv_obj_t *u = mk_label(g_ctlProfCard, "It sets the greyed-out\ntiles. Brew temp still\nnudges it.", FONT_XS, C_DIM);
   lv_obj_set_pos(u, 16, 96);
-  mk_btn(g_ctlProfCard, "PROFILES", 14, 176, 214, 58, C_BLUE, C_WHITE, FONT_M, open_profiles_cb, NULL);
+  g_btnProf2 = mk_btn(g_ctlProfCard, "PROFILES", 14, 176, 214, 58, C_BLUE, C_WHITE, FONT_M, open_profiles_cb, NULL);
   lv_obj_add_flag(g_ctlProfCard, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -898,6 +898,7 @@ static void mk_tuning_card(lv_obj_t *page, int slot) {
 #define CAL_WEIGHT_G 400
 static lv_obj_t *g_calStatus = NULL;
 static bool      g_calWatching = false;
+static uint32_t  g_calTappedAt = 0;
 
 static void cal_btn_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
@@ -909,6 +910,7 @@ static void cal_btn_cb(lv_event_t *e) {
   } else {
     net_start_calibration(CAL_WEIGHT_G);
     g_calWatching = true;
+    g_calTappedAt = lv_tick_get();
   }
 }
 
@@ -935,7 +937,11 @@ static void calib_tick() {
   if (!g_calWatching || !g_calStatus) return;
   char m[96];
   const int st = net_calibration_status(m, sizeof(m));
-  if (st == CAL_RUNNING) {
+  if (st == CAL_RUNNING && lv_tick_elaps(g_calTappedAt) > 15000) {   // the machine is out of reach
+    lv_obj_set_style_text_color(g_calStatus, C_RED, 0);
+    set_text(g_calStatus, "Not calibrated: no answer from the machine. Try again.");
+    g_calWatching = false;
+  } else if (st == CAL_RUNNING) {
     lv_obj_set_style_text_color(g_calStatus, C_TEXT, 0);
     set_text(g_calStatus, "Calibrating... keep the scale still");
   } else if (st == CAL_DONE) {
@@ -1030,6 +1036,16 @@ static void push_chart(const MachineData &d, bool shot) {
   lv_chart_set_next_value(g_chart, g_serTemp, temp_to_chart(d.temp));
   lv_chart_set_next_value(g_chart, g_serTempT, temp_to_chart((float)d.setpoint));
   lv_chart_refresh(g_chart);
+}
+
+// Blue PROFILES button, greyed out and not tappable while steaming (choosing a profile
+// saves the settings, and the machine drops back to brew mode on every save).
+static void set_prof_btn(lv_obj_t *b, bool steaming) {
+  if (!b) return;
+  lv_obj_set_style_bg_color(b, steaming ? C_BTN : C_BLUE, 0);
+  lv_obj_set_style_text_color(btn_label(b), steaming ? C_DIM : C_WHITE, 0);
+  if (steaming) lv_obj_clear_flag(b, LV_OBJ_FLAG_CLICKABLE);
+  else          lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
 }
 
 static void update_brew(const MachineData &d, bool shotActive) {
@@ -1128,6 +1144,7 @@ static void update_brew(const MachineData &d, bool shotActive) {
   lv_obj_set_style_text_color(btn_label(g_btnBrew), d.steaming ? C_TEXT : C_WHITE, 0);
   lv_obj_set_style_bg_color(g_btnSteam, d.steaming ? C_RED : C_BTN, 0);
   lv_obj_set_style_text_color(btn_label(g_btnSteam), d.steaming ? C_WHITE : C_TEXT, 0);
+  set_prof_btn(g_btnProf, d.steaming);
 }
 
 static void update_controls(const MachineData &d) {
@@ -1161,6 +1178,7 @@ static void update_controls(const MachineData &d) {
   lv_obj_set_style_text_color(btn_label(g_btnBrew2), d.steaming ? C_TEXT : C_WHITE, 0);
   lv_obj_set_style_bg_color(g_btnSteam2, d.steaming ? C_RED : C_BTN, 0);
   lv_obj_set_style_text_color(btn_label(g_btnSteam2), d.steaming ? C_WHITE : C_TEXT, 0);
+  set_prof_btn(g_btnProf2, d.steaming);
 }
 
 static void update_tuning() {
@@ -1236,6 +1254,8 @@ static ProfileData g_edit;                  // the profile in the editor
 static bool        g_editIsNew = false;
 static int         g_stepSel = -1;          // the step open in the step panel
 static int         g_pendingOp = 0;         // 0 none, 1 save, 2 delete, 3 select
+static uint32_t    g_pendingAt = 0;         // when it was sent (gives up if the machine never answers)
+static char        g_editOrigName[PROFILE_NAME_MAX + 1] = "";   // the name it was opened with ("" = new)
 static bool        g_deleteArmed = false;
 static uint32_t    g_deleteArmedAt = 0;
 
@@ -1278,15 +1298,16 @@ static lv_obj_t *mk_plain(lv_obj_t *parent, int x, int y, int w, int h, lv_color
   return o;
 }
 
-// One line of text describing a step: "3 bar · 8 s · jump · until 3 bar"
+// One line of text describing a step: "3 bar, 8 s, until 3 bar" (plain characters only:
+// the fonts have no "·" or other symbols, which showed as squares)
 static void step_text(const ProfileStep &s, char *b, size_t n, bool twoLines) {
   char bar[8], until[40] = "";
   fmt_bar(bar, sizeof(bar), s.pressureBar);
   if (s.untilPressureBar > 0) { char u[8]; fmt_bar(u, sizeof(u), s.untilPressureBar); snprintf(until, sizeof(until), "until %s bar", u); }
   else if (s.untilWeightG > 0) snprintf(until, sizeof(until), "until %.0f g", (double)s.untilWeightG);
-  const char *sep = twoLines ? "\n" : "  \xC2\xB7  ";
-  if (s.pumpOff) snprintf(b, n, "pump off  \xC2\xB7  %d s%s%s", s.seconds, until[0] ? sep : "", until);
-  else snprintf(b, n, "%s %s bar  \xC2\xB7  %d s%s%s", s.ramp ? "ramp to" : "", bar, s.seconds, until[0] ? sep : "", until);
+  const char *sep = twoLines ? "\n" : ", ";
+  if (s.pumpOff) snprintf(b, n, "pump off, %d s%s%s", s.seconds, until[0] ? sep : "", until);
+  else snprintf(b, n, "%s%s bar, %d s%s%s", s.ramp ? "ramp to " : "", bar, s.seconds, until[0] ? sep : "", until);
 }
 
 // ---- the graph: target pressure over time, the steps shaded ----
@@ -1448,10 +1469,10 @@ static void show_detail() {
   set_enabled(g_btnCopy, true);
   char b[96];
   if (g_detail.stopAtWeightG > 0)
-    snprintf(b, sizeof(b), "%.0f" DEG "C   \xC2\xB7   stop at %.0f g   \xC2\xB7   then %s", (double)g_detail.temperatureC,
+    snprintf(b, sizeof(b), "%.0f" DEG "C   |   stop at %.0f g   |   then %s", (double)g_detail.temperatureC,
              (double)g_detail.stopAtWeightG, g_detail.rampDownAtWeight ? "ramp down" : "dump the pressure");
   else
-    snprintf(b, sizeof(b), "%.0f" DEG "C   \xC2\xB7   no weight stop", (double)g_detail.temperatureC);
+    snprintf(b, sizeof(b), "%.0f" DEG "C   |   no weight stop", (double)g_detail.temperatureC);
   set_text(g_pInfo, b);
   static char steps[640];
   steps[0] = 0;
@@ -1479,6 +1500,7 @@ static void refresh_editor();
 static void editor_open(const ProfileData &p, bool isNew) {
   g_edit = p;
   g_editIsNew = isNew;
+  snprintf(g_editOrigName, sizeof(g_editOrigName), "%s", isNew ? "" : p.name);
   g_pendingOp = 0;
   net_clear_profile_status();
   show_page(PAGE_EDITOR);
@@ -1527,10 +1549,11 @@ static void rebuild_cards() {
     lv_obj_set_style_border_width(c, sel ? 3 : 1, 0);
     lv_obj_set_style_border_color(c, sel ? C_BLUE : C_BORDER, 0);
     char t[48];
-    snprintf(t, sizeof(t), "STEP %d%s%s", i + 1, s.name[0] ? "  \xC2\xB7  " : "", s.name);
+    snprintf(t, sizeof(t), "STEP %d%s%s", i + 1, s.name[0] ? ": " : "", s.name);
     lv_obj_t *tl = mk_label(c, t, FONT_XS, sel ? C_BLUE : C_DIM);
     lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);
     lv_obj_set_width(tl, 156);
+    lv_obj_set_height(tl, 18);          // one line: a long name ends in "..." instead of wrapping onto the pressure
     lv_obj_set_pos(tl, 10, 8);
     char big[16], bar[8];
     fmt_bar(bar, sizeof(bar), s.pressureBar);
@@ -1542,7 +1565,7 @@ static void rebuild_cards() {
     if (s.untilPressureBar > 0) { char u[8]; fmt_bar(u, sizeof(u), s.untilPressureBar); snprintf(until, sizeof(until), "\nuntil %s bar", u); }
     else if (s.untilWeightG > 0) snprintf(until, sizeof(until), "\nuntil %.0f g", (double)s.untilWeightG);
     if (s.pumpOff) snprintf(sub, sizeof(sub), "%d s%s", s.seconds, until);
-    else           snprintf(sub, sizeof(sub), "%d s  \xC2\xB7  %s%s", s.seconds, s.ramp ? "ramp" : "jump", until);
+    else           snprintf(sub, sizeof(sub), "%d s, %s%s", s.seconds, s.ramp ? "ramp" : "jump", until);
     lv_obj_t *sl = mk_label(c, sub, FONT_XS, C_DIM);
     lv_obj_set_pos(sl, 10, 72);
   }
@@ -1587,19 +1610,23 @@ static void edit_atweight_cb(lv_event_t *e) {
 }
 
 static bool name_taken(const char *name) {
-  for (int i = 0; i < g_plist.count; i++) if (strcmp(g_plist.names[i], name) == 0) return true;
+  // the SD card ignores capitals: "Test" and "test" are the same file
+  for (int i = 0; i < g_plist.count; i++) if (strcasecmp(g_plist.names[i], name) == 0) return true;
   return false;
 }
 
 static void edit_save_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_pendingOp) return;
   if (!g_edit.name[0]) { set_text(g_eMsg, "Give the profile a name first (tap the name)"); return; }
-  if (g_editIsNew && name_taken(g_edit.name)) {
+  // a new profile, or a renamed one, must not take another profile's name (it would replace it)
+  const bool renamed = g_editIsNew || strcasecmp(g_edit.name, g_editOrigName) != 0;
+  if (renamed && name_taken(g_edit.name)) {
     set_text(g_eMsg, "There is already a profile with that name. Change the name.");
     return;
   }
   set_text(g_eMsg, "Saving...");
   g_pendingOp = 1;
+  g_pendingAt = lv_tick_get();
   net_save_profile(g_edit);
 }
 
@@ -1866,6 +1893,7 @@ static void prof_btn_cb(lv_event_t *e) {
     case 2:                                                     // USE THIS
       set_text(g_pMsg, "");
       g_pendingOp = 3;
+      g_pendingAt = lv_tick_get();
       net_select_profile(g_listSel);
       break;
     case 3:                                                     // DELETE (tap twice)
@@ -1876,6 +1904,7 @@ static void prof_btn_cb(lv_event_t *e) {
       } else {
         g_deleteArmed = false;
         g_pendingOp = 2;
+        g_pendingAt = lv_tick_get();
         net_delete_profile(g_listSel);
       }
       break;
@@ -2027,6 +2056,12 @@ static void profiles_tick() {
   if (!g_pendingOp) return;
   char why[96];
   const int st = net_profile_status(why, sizeof(why));
+  if ((st == PROF_BUSY || st == PROF_IDLE) && lv_tick_elaps(g_pendingAt) > 12000) {   // no answer: let them try again
+    set_text(g_pendingOp == 1 ? g_eMsg : g_pMsg, "Not done: no answer from the machine. Try again.");
+    g_pendingOp = 0;
+    net_clear_profile_status();
+    return;
+  }
   if (st == PROF_BUSY || st == PROF_IDLE) return;
   const int op = g_pendingOp;
   g_pendingOp = 0;
@@ -2047,6 +2082,8 @@ static void profiles_tick() {
   } else if (op == 2) {                                         // deleted: back to Classic in the list
     g_listSel[0] = 0;
     g_detailValid = false;
+  } else if (op == 3 && g_curPage == PAGE_PROFILES) {           // in use: straight back to Brew
+    show_page(PAGE_BREW);
   }
 }
 

@@ -7,6 +7,36 @@ button presses to the machine.
 
 ![Brew screen](preview_brew.png)
 
+*(The picture shows an earlier layout: the tabs are now Brew, Controls, Defaults and
+Profiles.)*
+
+## The pages
+
+- **Brew:**
+  - temperature, pressure, weight and the shot graph;
+  - the shot timer and pump power;
+  - **Tare**, **Brew**, **Steam** and **Profiles** buttons (Profiles is greyed out while steaming).
+
+  The blue "Profile" line shows the profile in use (tap it to change it). During a profile shot, the card shows which step is running.
+- **Controls:**
+  - the Classic shot settings: brew temperature, pressure, pre-infusion, pre-infusion pressure, bloom and brew weight;
+  - with a profile in use, everything except brew temperature is greyed out, because the profile sets it.
+- **Defaults:**
+  - the saved brew temperature, steam temperature and brew weight;
+  - **Tuning** (the heater's PID, temperature offset and weight offset);
+  - **Scale calibration** for the load cell: tare the empty scale, put exactly 400 g on (a mug of water), wait, then calibrate.
+
+  The grey line at the bottom shows the addresses, the Wi-Fi signal, and when the screen and machine firmware were built.
+- **Profiles:** pressure profiles kept on the machine's SD card. **Classic** is the standard pre-infusion, bloom and extraction shot.
+  - Pick a profile to see its graph, then **Use this**, **Edit**, **Copy** or **Delete**.
+  - **+ New** and **From template** (Blooming, Lever, Turbo, Simple) start a new one.
+  - **The editor** sets the name, temperature, stop weight, and whether the pressure is dumped or ramps down at the weight.
+  - **Steps:** up to 20. Each is a pressure (jump or ramp to it) or pump off, for a time. A step can end early when the pressure or the weight in the cup reaches a value.
+  - The machine checks every profile and the screen shows its reason if one is refused.
+
+The screen reads its setting limits from the machine, so it never offers a value the
+machine would refuse. Errors and warnings from the machine pop up on any page.
+
 ## What you need
 
 - A Waveshare ESP32-S3 Touch LCD 7B

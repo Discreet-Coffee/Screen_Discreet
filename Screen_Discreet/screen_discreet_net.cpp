@@ -438,6 +438,7 @@ static float         g_calKnownG = 400;
 static volatile int  g_calState = CAL_IDLE;
 static char          g_calMessage[96] = "";
 static uint32_t      g_calLastPoll = 0, g_calStartedAt = 0;
+static volatile uint32_t g_calRequestedAt = 0;   // when CALIBRATE was tapped
 
 static void setCal(int state, const char* message) {
   lock();
@@ -449,6 +450,8 @@ static void setCal(int state, const char* message) {
 static void processCalibration() {
   if (g_calStartReq) {
     g_calStartReq = false;
+    // too late (the machine was out of reach): never calibrate later with whatever is on the scale then
+    if (millis() - g_calRequestedAt > 5000) { setCal(CAL_FAILED, "no answer from the machine. Try again"); return; }
     DynamicJsonDocument doc(64);
     doc["knownWeightG"] = g_calKnownG;
     String json, body;
@@ -706,6 +709,7 @@ void net_clear_profile_status() { lock(); g_profStatus = PROF_IDLE; g_profMessag
 void net_start_calibration(float knownWeightG) {
   g_calKnownG = knownWeightG;
   setCal(CAL_RUNNING, "Calibrating... keep the scale still");
+  g_calRequestedAt = millis();
   g_calStartReq = true;
 }
 
