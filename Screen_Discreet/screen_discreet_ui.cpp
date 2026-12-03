@@ -2,9 +2,13 @@
 //  Discreet Coffee - touchscreen UI (LVGL 8.4, 1024x600)
 //
 //  Pages:   BREW      live shot dashboard (pressure gauge, weight, temp, chart)
-//           CONTROLS  big +/- tiles for every brew setting
-//           DEFAULTS  saved brew/steam temperature and brew weight defaults
-//           TUNING    PID and machine configuration (saved to the machine)
+//           CONTROLS  big +/- tiles for the brew settings
+//           DEFAULTS  saved brew/steam temperature and brew weight defaults,
+//                     and the button to TUNING
+//           TUNING    PID and machine configuration (saved to the machine).
+//                     No tab of its own: opened from DEFAULTS
+//           PROFILES  empty for now
+//  The tabs along the top are Brew, Controls, Defaults and Profiles.
 //
 //  All colours are in the block just below if you want to restyle it.
 // ============================================================================
@@ -123,12 +127,16 @@ LV_IMG_DECLARE(logo);
 #define SCR_H      600
 #define BAR_H      64
 #define PAGE_H     (SCR_H - BAR_H)
-#define N_PAGES    4
+#define N_PAGES    5
+#define N_TABS     4
+enum { PAGE_BREW = 0, PAGE_CONTROLS = 1, PAGE_DEFAULTS = 2, PAGE_TUNING = 3, PAGE_PROFILES = 4 };
+// which page each tab opens (Tuning has no tab: it is opened from Defaults)
+static const int g_tabPage[N_TABS] = {PAGE_BREW, PAGE_CONTROLS, PAGE_DEFAULTS, PAGE_PROFILES};
 
 // ------------------------------------------------------------- widgets -----
 static lv_obj_t *g_pages[N_PAGES];
-static lv_obj_t *g_tabs[N_PAGES];
-static bool      g_pageBuilt[N_PAGES] = {false, false, false, false};
+static lv_obj_t *g_tabs[N_TABS];
+static bool      g_pageBuilt[N_PAGES] = {false, false, false, false, false};
 static int       g_curPage = 0;
 
 static lv_obj_t *g_dot, *g_lblConn, *g_banner, *g_bannerLbl;
@@ -146,7 +154,7 @@ static lv_obj_t *g_btnTare, *g_btnBrew, *g_btnSteam, *g_btnPause, *g_lblPause;
 static bool      g_paused = false;
 
 // Controls page
-#define N_CTL 7
+#define N_CTL 6
 static lv_obj_t *g_ctlVal[N_CTL];
 static lv_obj_t *g_ctlArc[N_CTL];
 static lv_obj_t *g_lblMode, *g_btnBrew2, *g_btnSteam2;
@@ -350,12 +358,17 @@ static void show_page(int idx) {
     else if (idx == 1) build_controls_page(g_pages[1]);
     else if (idx == 2) build_defaults_page(g_pages[2]);
     else if (idx == 3) build_tuning_page(g_pages[3]);
+    // PAGE_PROFILES: nothing on it yet
   }
 
   for (int i = 0; i < N_PAGES; i++) {
     if (i == idx) lv_obj_clear_flag(g_pages[i], LV_OBJ_FLAG_HIDDEN);
     else          lv_obj_add_flag(g_pages[i], LV_OBJ_FLAG_HIDDEN);
-    bool on = (i == idx);
+  }
+  // the tab for this page is lit; Tuning lights Defaults, the page it is opened from
+  const int tabPage = (idx == PAGE_TUNING) ? PAGE_DEFAULTS : idx;
+  for (int i = 0; i < N_TABS; i++) {
+    bool on = (g_tabPage[i] == tabPage);
     lv_obj_set_style_bg_color(g_tabs[i], on ? C_BLUE : C_BTN, 0);
     lv_obj_set_style_text_color(btn_label(g_tabs[i]), on ? C_WHITE : C_TEXT, 0);
   }
@@ -396,10 +409,10 @@ static void build_topbar() {
   lv_obj_t *t = mk_label(bar, "Discreet Coffee", FONT_M, C_TEXT);
   lv_obj_set_pos(t, 84, 20);
 
-  const char *names[N_PAGES] = {"Brew", "Controls", "Defaults", "Tuning"};
-  for (int i = 0; i < N_PAGES; i++) {
+  const char *names[N_TABS] = {"Brew", "Controls", "Defaults", "Profiles"};
+  for (int i = 0; i < N_TABS; i++) {
     g_tabs[i] = mk_btn(bar, names[i], 280 + i * 142, 8, 134, 48, C_BTN, C_TEXT, FONT_M,
-                       tab_cb, (void *)(intptr_t)i);
+                       tab_cb, (void *)(intptr_t)g_tabPage[i]);
   }
 
   g_dot = lv_obj_create(bar);
@@ -554,8 +567,8 @@ static void build_brew_page(lv_obj_t *page) {
 
 // ------------------------------------------------------- controls page -----
 static AdjSpec g_adj[N_CTL][2];
-static const float g_ctlMin[N_CTL] = {80, 3, 0, 1, 0, 0, 0};
-static const float g_ctlMax[N_CTL] = {100, 13, 20, 9, 20, 60, 20};
+static const float g_ctlMin[N_CTL] = {80, 3, 0, 1, 0, 0};
+static const float g_ctlMax[N_CTL] = {100, 13, 20, 9, 20, 60};
 
 static void build_controls_page(lv_obj_t *page) {
   struct Tile { const char *title; const char *var; };
@@ -566,11 +579,10 @@ static void build_controls_page(lv_obj_t *page) {
     {"PRE-INF PRESSURE  bar",  "preinfusionPressureBar"},
     {"BLOOM  sec",             "bloomS"},
     {"BREW WEIGHT  g",         "targetWeightG"},
-    {"DRIP OFFSET  g",         "weightOffsetG"},
   };
-  const lv_color_t cols[N_CTL] = {C_RED, C_BLUE, C_GREEN, C_TEAL, C_GREEN, C_BLUE, C_AMBER};
+  const lv_color_t cols[N_CTL] = {C_RED, C_BLUE, C_GREEN, C_TEAL, C_GREEN, C_BLUE};
 
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i <= N_CTL; i++) {           // the setting tiles, then the Mode tile; the last slot is empty
     int col = i % 4, row = i / 4;
     int x = 8 + col * 253, y = 8 + row * 252;
     lv_obj_t *c = mk_card(page, x, y, 242, 244);
@@ -809,12 +821,30 @@ static void mk_graph_tile(lv_obj_t *page, int slot) {
   graph_refresh_label();
 }
 
-// DEFAULTS:  Brew Temp - Steam Temp - Brew Weight - (blank)
+static void open_tuning_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) show_page(PAGE_TUNING);
+}
+
+// "Tuning" tile on the Defaults page: the way into the Tuning page (it has no tab)
+static void mk_tuning_card(lv_obj_t *page, int slot) {
+  int x, y;
+  slot_pos(slot, &x, &y);
+  lv_obj_t *c = mk_card(page, x, y, 242, 236);
+  lv_obj_t *t = mk_label(c, "TUNING", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  lv_obj_t *u = mk_label(c, "PID, offsets,\ngraph time", FONT_M, C_DIM);
+  lv_obj_set_style_text_align(u, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(u, LV_ALIGN_TOP_MID, 0, 56);
+  mk_btn(c, "OPEN TUNING", 14, 136, 214, 80, C_BLUE, C_WHITE, FONT_M, open_tuning_cb, NULL);
+}
+
+// DEFAULTS:  Brew Temp - Steam Temp - Brew Weight - Tuning
 //            (blank)   - (blank)    - (blank)      - Save
 static void build_defaults_page(lv_obj_t *page) {
   mk_field_tile(page, F_SETPOINT, 0);
   mk_field_tile(page, F_STEAM, 1);
   mk_field_tile(page, F_TWEIGHT, 2);
+  mk_tuning_card(page, 3);
   mk_save_card(page, 7, 0);
   config_refresh_labels();
 }
@@ -969,7 +999,7 @@ static void update_brew(const MachineData &d, bool shotActive) {
 
 static void update_controls(const MachineData &d) {
   const float v[N_CTL] = {(float)d.setpoint, (float)d.pressuresetpoint, (float)d.preinftime,
-                          d.prepressure, (float)d.bloomtime, d.targetweight, d.weightoffset};
+                          d.prepressure, (float)d.bloomtime, d.targetweight};
   for (int i = 0; i < N_CTL; i++) {
     set_trim(g_ctlVal[i], v[i]);
     set_dial(g_ctlArc[i], v[i], g_ctlMin[i], g_ctlMax[i]);
