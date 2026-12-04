@@ -33,31 +33,27 @@ LV_IMG_DECLARE(logo);
 
 
 // ------------------------------------------------------------- palette -----
-#if UI_DARK
-  #define C_BG        lv_color_hex(0x0B0F14)
-  #define C_CARD      lv_color_hex(0x151B22)
-  #define C_BORDER    lv_color_hex(0x232C36)
-  #define C_TEXT      lv_color_hex(0xEAEFF4)
-  #define C_DIM       lv_color_hex(0x8795A3)
-  #define C_TRACK     lv_color_hex(0x27313C)
-  #define C_GREY      lv_color_hex(0x5B6773)
-  #define C_BTN       lv_color_hex(0x252F3A)
-#else
-  #define C_BG        lv_color_hex(0xECEFF3)
-  #define C_CARD      lv_color_hex(0xFFFFFF)
-  #define C_BORDER    lv_color_hex(0xDADFE6)
-  #define C_TEXT      lv_color_hex(0x1F2933)
-  #define C_DIM       lv_color_hex(0x7B8794)
-  #define C_TRACK     lv_color_hex(0xE3E7EC)
-  #define C_GREY      lv_color_hex(0xB8C0CA)
-  #define C_BTN       lv_color_hex(0xE4E8ED)
-#endif
+// Light or dark: chosen with the Dark mode switch on the Defaults page and kept
+// by the screen (Preferences "darkMode"; UI_DARK until a choice is saved). It is
+// read once at start-up, before anything is drawn, so a change restarts the screen.
+// The same colours as the machine's web page (its app.css).
+static bool g_dark = UI_DARK;
+#define C_PICK(dark, light) lv_color_hex(g_dark ? (dark) : (light))
+#define C_BG        C_PICK(0x0B0F14, 0xECEFF3)
+#define C_CARD      C_PICK(0x151B22, 0xFFFFFF)
+#define C_BORDER    C_PICK(0x232C36, 0xDADFE6)
+#define C_TEXT      C_PICK(0xEAEFF4, 0x1F2933)
+#define C_DIM       C_PICK(0x8795A3, 0x7B8794)
+#define C_TRACK     C_PICK(0x27313C, 0xE3E7EC)
+#define C_GREY      C_PICK(0x5B6773, 0xB8C0CA)
+#define C_BTN       C_PICK(0x252F3A, 0xE4E8ED)
+#define C_SHADOW    C_PICK(0x000000, 0x7B8794)
 #define C_BLUE      lv_color_hex(0x3AA7F5)
 #define C_RED       lv_color_hex(0xE8462F)
 #define C_GREEN     lv_color_hex(0x43A047)
 #define C_TEAL      lv_color_hex(0x00AEAE)
 #define C_AMBER     lv_color_hex(0xF2A33A)
-#define C_LTGREEN   lv_color_hex(0xA5D6A7)
+#define C_LTGREEN   C_PICK(0x3E7A42, 0xA5D6A7)
 #define C_WHITE     lv_color_hex(0xFFFFFF)
 
 // ------------------------------------------------------------- fonts -------
@@ -132,7 +128,7 @@ LV_IMG_DECLARE(logo);
 #define TEMP_CHART_MIN 80.0f
 #define TEMP_CHART_MAX 100.0f
 #define C_TEMPLINE     lv_color_hex(0xE8462F)
-#define C_TEMPTARGET   lv_color_hex(0xF3A99D)
+#define C_TEMPTARGET   C_PICK(0x8A4136, 0xF3A99D)
 
 // ------------------------------------------------------------- layout ------
 #define SCR_W      1024
@@ -254,7 +250,7 @@ static lv_obj_t *mk_card(lv_obj_t *parent, int x, int y, int w, int h) {
   lv_obj_set_style_shadow_width(c, 10, 0);
   lv_obj_set_style_shadow_ofs_y(c, 2, 0);
   lv_obj_set_style_shadow_opa(c, LV_OPA_20, 0);
-  lv_obj_set_style_shadow_color(c, lv_color_hex(0x7B8794), 0);
+  lv_obj_set_style_shadow_color(c, C_SHADOW, 0);
   lv_obj_set_style_pad_all(c, 0, 0);
   lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
   return c;
@@ -734,6 +730,25 @@ static void save_graph_secs(int v) {
 #endif
 }
 
+// ------------------------------------------------------- dark mode setting ----
+static bool load_dark() {
+  bool v = UI_DARK;
+#ifdef ARDUINO
+  Preferences p;
+  if (p.begin("discreet", true)) { v = p.getBool("darkMode", UI_DARK); p.end(); }
+#endif
+  return v;
+}
+
+static void save_dark(bool v) {
+#ifdef ARDUINO
+  Preferences p;
+  if (p.begin("discreet", false)) { p.putBool("darkMode", v); p.end(); }
+#else
+  (void)v;
+#endif
+}
+
 static void graph_refresh_label() {
   if (!g_graphVal) return;
   set_f(g_graphVal, "%.0f", (float)g_graphSecs);
@@ -958,6 +973,45 @@ static void mk_tuning_card(lv_obj_t *page, int slot) {
   mk_btn(c, "OPEN TUNING", 14, 136, 214, 80, C_BLUE, C_WHITE, FONT_M, open_tuning_cb, NULL);
 }
 
+// "Dark mode" tile on the Defaults page: saves the choice on the screen (not the
+// machine) and restarts the screen to draw everything in the new colours.
+static lv_obj_t *g_darkNote = NULL;
+
+static void restart_screen_cb(lv_timer_t *t) {
+  (void)t;
+#ifdef ARDUINO
+  ESP.restart();
+#endif
+}
+
+static void dark_sw_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+  const bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+  if (on == g_dark) return;
+  save_dark(on);
+  set_text(g_darkNote, "Restarting the screen...");
+  lv_timer_t *t = lv_timer_create(restart_screen_cb, 600, NULL);   // time to show the note
+  lv_timer_set_repeat_count(t, 1);
+}
+
+static void mk_dark_card(lv_obj_t *page, int slot) {
+  int x, y;
+  slot_pos(slot, &x, &y);
+  lv_obj_t *c = mk_card(page, x, y, 242, 236);
+  lv_obj_t *t = mk_label(c, "DARK MODE", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  g_darkNote = mk_label(c, "this screen only\n(it restarts)", FONT_S, C_DIM);
+  lv_obj_set_style_text_align(g_darkNote, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(g_darkNote, LV_ALIGN_TOP_MID, 0, 70);
+  lv_obj_t *sw = lv_switch_create(c);
+  lv_obj_set_size(sw, 110, 56);
+  lv_obj_align(sw, LV_ALIGN_TOP_MID, 0, 150);
+  lv_obj_set_style_bg_color(sw, C_GREY, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(sw, C_BLUE, (lv_style_selector_t)(LV_PART_INDICATOR | LV_STATE_CHECKED));
+  if (g_dark) lv_obj_add_state(sw, LV_STATE_CHECKED);
+  lv_obj_add_event_cb(sw, dark_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
 // "Scale calibration" (load cell): tare the empty scale, put 400 g on, calibrate.
 // The machine averages its readings, checks they are steady and saves the result.
 #define CAL_WEIGHT_G 400
@@ -1023,13 +1077,14 @@ static void calib_tick() {
 }
 
 // DEFAULTS:  Brew Temp - Steam Temp  - Brew Weight - Tuning
-//            Scale calibration (2 wide) - (blank)  - Save
+//            Scale calibration (2 wide) - Dark mode - Save
 static void build_defaults_page(lv_obj_t *page) {
   mk_field_tile(page, F_SETPOINT, 0);
   mk_field_tile(page, F_STEAM, 1);
   mk_field_tile(page, F_TWEIGHT, 2);
   mk_tuning_card(page, 3);
   mk_calib_card(page, 4);
+  mk_dark_card(page, 6);
   mk_save_card(page, 7, 0);
   config_refresh_labels();
 }
@@ -1882,7 +1937,13 @@ static void build_keyboard() {
   lv_textarea_set_max_length(g_kbText, PROFILE_NAME_MAX);
   lv_textarea_set_accepted_chars(g_kbText, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.");
   lv_obj_set_style_text_font(g_kbText, FONT_L, 0);
+  lv_obj_set_style_bg_color(g_kbText, C_CARD, 0);           // light or dark, not the library's own colours
+  lv_obj_set_style_text_color(g_kbText, C_TEXT, 0);
+  lv_obj_set_style_border_color(g_kbText, C_BORDER, 0);
   lv_obj_t *kb = lv_keyboard_create(g_kbOv);
+  lv_obj_set_style_bg_color(kb, C_BG, 0);
+  lv_obj_set_style_bg_color(kb, C_BTN, LV_PART_ITEMS);
+  lv_obj_set_style_text_color(kb, C_TEXT, LV_PART_ITEMS);
   lv_obj_set_size(kb, SCR_W, 300);
   lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
   lv_keyboard_set_textarea(kb, g_kbText);
@@ -2048,6 +2109,7 @@ static void build_editor_page(lv_obj_t *page) {
   lv_obj_set_pos(nb, 16, 30);
   lv_obj_set_size(nb, 250, 38);
   lv_obj_set_style_radius(nb, 10, 0);
+  lv_obj_set_style_bg_color(nb, C_CARD, 0);
   lv_obj_set_style_border_width(nb, 1, 0);
   lv_obj_set_style_border_color(nb, C_BORDER, 0);
   lv_obj_set_style_pad_all(nb, 0, 0);
@@ -2490,6 +2552,7 @@ static void ui_tick(lv_timer_t *t) {
 // ---------------------------------------------------------------- init -----
 void ui_init() {
   g_graphSecs = load_graph_secs();                // before the graph is created
+  g_dark = load_dark();                           // before anything is drawn
 
   lv_obj_t *scr = lv_scr_act();
   lv_obj_set_style_bg_color(scr, C_BG, 0);

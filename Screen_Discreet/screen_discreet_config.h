@@ -21,7 +21,8 @@
 #define OFFLINE_AFTER_FAILS  3             // failed polls before OFFLINE banner
 
 // ---- Look ----
-#define UI_DARK              0             // 0 = light (like the LVGL demo), 1 = dark
+#define UI_DARK              0             // the colours until a choice is saved: 0 = light, 1 = dark
+                                           // (the Dark mode switch on the Defaults page saves a choice)
 
 // ---- Behaviour ----
 #define STEAM_THRESHOLD_C    100           // setpoint >= this => treated as steam mode
