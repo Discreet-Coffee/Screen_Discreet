@@ -195,8 +195,6 @@ static int graph_points() { return g_graphSecs * 1000 / CHART_SAMPLE_MS; }   // 
 // Animated (smoothed) display values
 static float g_dispP = 0, g_dispT = 0, g_dispW = 0;
 static uint32_t g_lastSeq = 0;
-static int      g_lastActime = -1;
-static uint32_t g_lastActChange = 0;
 static bool g_wasShot = false;
 #if ENABLE_IDLE_DIM
 static bool     g_dimmed = false;
@@ -2520,19 +2518,22 @@ static void ui_tick(lv_timer_t *t) {
     lv_obj_clear_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
   }
 
-  if (d.actime != g_lastActime) { g_lastActime = d.actime; g_lastActChange = lv_tick_get(); }
-  bool shotActive = online && d.actime > 0 && lv_tick_elaps(g_lastActChange) < 2000;
+  // A shot runs while the machine says the brew switch is on, and a new one starts
+  // only when the switch goes from off to on. (It used to be guessed from the
+  // timer, so a second or two without replies mid-shot wiped the graph.) While
+  // the machine is out of reach, the last answer stands.
+  const bool shotActive = online ? d.brewOn : g_wasShot;
 
   if (online) {
     update_brew(d, shotActive);
     if (g_pageBuilt[1]) update_controls(d);
-    if (shotActive && !g_wasShot) clear_chart();      // new shot: empty pressure and weight lines
+    if (shotActive && !g_wasShot) clear_chart();      // brew switch on: empty pressure and weight lines
     if (lv_tick_elaps(g_lastChartPush) >= CHART_SAMPLE_MS) {   // fixed rate, so the setting is in real seconds
       g_lastChartPush = lv_tick_get();
       push_chart(d, shotActive);
     }
+    g_wasShot = shotActive;
   }
-  g_wasShot = shotActive;
   update_tuning();
 
   if (g_graphSavePending && lv_tick_elaps(g_graphSaveAt) > 1500) {
@@ -2581,7 +2582,6 @@ void ui_init() {
   flush_build();     // under the alert pop-ups, so an error still shows on top
   alerts_build();
 
-  g_lastActChange = lv_tick_get();
   show_page(0);
   lv_timer_create(ui_tick, 50, NULL);
 }
