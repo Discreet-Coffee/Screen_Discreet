@@ -7,6 +7,8 @@ The touchscreen for **Discreet**, the Gaggia Classic controller. It runs on a
 over Wi-Fi: it shows temperature, pressure and the shot graph, and sends the
 button presses to the machine.
 
+Website: [discreetcoffee.co.uk](https://discreetcoffee.co.uk) · Join the Discord: [discreetcoffee.co.uk/discord](https://discreetcoffee.co.uk/discord)
+
 ![Brew screen](images/brew.png)
 
 *Near the end of a blooming shot: pre-infusion, bloom, a ramp to 9 bar, a decline towards
