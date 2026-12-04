@@ -33,7 +33,10 @@ struct MachineData {
   char     profileName[41] = "";
   int      profileStep = 0, profileSteps = 0;
   float    profileTargetBar = 0;
-  char     machineBuilt[24] = "";    // when the machine firmware was compiled ("Dec  3 2026 13:03:54")
+  char     machineVersion[16] = "";  // the machine firmware version ("V2.1.1"; "" = an older machine)
+  // the machine's memory, in bytes ("lowest" and "spare" are the worst since it started;
+  // -1 = not reported, or that job is not running)
+  int32_t  memFree = -1, memLowest = -1, stackLoop = -1, stackScale = -1, stackLoadCell = -1;
 };
 
 struct MachineConfig {
@@ -127,7 +130,7 @@ bool net_get_config(MachineConfig& out);
 void net_save_config(const MachineConfig& cfg);     // POST /api/config (the screen's settings only)
 int  net_save_status();                             // 0 idle, 1 saving, 2 ok, 3 failed
 void net_clear_save_status();
-void net_info(char* buf, size_t n);                 // short text: IPs and signal
+void net_info(char* buf, size_t n);                 // two lines: versions, IPs and signal; machine memory
 
 // ---- load cell calibration (/api/calibrate, /api/calibration) ----
 // Tare the empty scale first (net_send_command("tare")), put the known weight on,

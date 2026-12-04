@@ -6,6 +6,7 @@
 #include <string.h>
 #include "screen_discreet_net.h"
 #include "screen_discreet_config.h"
+#include "screen_discreet_version.h"
 
 #define ALERTS_POLL_MS 1000
 
@@ -118,8 +119,14 @@ static bool pollValues() {
   d.profileSteps     = prof["steps"] | 0;
   d.profileTargetBar = prof["targetBar"] | 0.0f;
   if (d.profileName[0]) d.targetweight = prof["stopAtWeightG"] | 0.0f;   // a profile's own stop weight
-  strncpy(d.machineBuilt, doc["built"] | "", sizeof(d.machineBuilt) - 1);
-  d.machineBuilt[sizeof(d.machineBuilt) - 1] = 0;
+  strncpy(d.machineVersion, doc["firmware"] | "", sizeof(d.machineVersion) - 1);
+  d.machineVersion[sizeof(d.machineVersion) - 1] = 0;
+  JsonObject mem     = doc["memory"];
+  d.memFree          = mem["freeBytes"] | -1;
+  d.memLowest        = mem["lowestFreeBytes"] | -1;
+  d.stackLoop        = mem["loopStackSpareBytes"] | -1;
+  d.stackScale       = mem["scaleStackSpareBytes"] | -1;
+  d.stackLoadCell    = mem["loadCellStackSpareBytes"] | -1;
 
   d.online = true;
   lock();
@@ -636,25 +643,30 @@ int  net_save_status()       { return g_saveStatus; }
 void net_clear_save_status() { g_saveStatus = 0; }
 int  net_link_state()        { return g_link; }
 
-// "Dec  3 2026 13:03:54" -> "Dec 3 13:03" ("?" if it is not in that form)
-static void shortBuild(const char* in, char* out, size_t n) {
-  char mon[4] = "", hm[6] = "";
-  int day = 0, year = 0;
-  if (sscanf(in, "%3s %d %d %5s", mon, &day, &year, hm) == 4) snprintf(out, n, "%s %d %s", mon, day, hm);
-  else snprintf(out, n, "?");
+// bytes as "4.8 KB", or "off" when that job is not running
+static void kb1(int32_t b, char* out, size_t n) {
+  if (b < 0) snprintf(out, n, "off");
+  else snprintf(out, n, "%.1f KB", b / 1024.0f);
 }
 
+// two lines: the versions, addresses and signal, then the machine's memory readings
 void net_info(char* buf, size_t n) {
   String me = WiFi.localIP().toString();
   String mc = g_haveIp ? g_ip.toString() : String("not found");
-  // which firmware each one is running: when it was built
-  char screenBuilt[24], machineBuilt[24];
-  shortBuild(__DATE__ " " __TIME__, screenBuilt, sizeof(screenBuilt));
   lock();
-  shortBuild(g_data.machineBuilt, machineBuilt, sizeof(machineBuilt));
+  MachineData d = g_data;
   unlock();
-  snprintf(buf, n, "Screen %s   Machine %s   %d dBm      Built: screen %s, machine %s",
-           me.c_str(), mc.c_str(), (int)WiFi.RSSI(), screenBuilt, machineBuilt);
+  int k = snprintf(buf, n, "Screen %s (%s)   Machine %s (%s)   Wi-Fi %d dBm",
+                   SCREEN_VERSION, me.c_str(), d.machineVersion[0] ? d.machineVersion : "?", mc.c_str(),
+                   (int)WiFi.RSSI());
+  if (d.memFree >= 0 && k > 0 && (size_t)k < n) {
+    char sl[16], ss[16], sc[16];
+    kb1(d.stackLoop, sl, sizeof(sl));
+    kb1(d.stackScale, ss, sizeof(ss));
+    kb1(d.stackLoadCell, sc, sizeof(sc));
+    snprintf(buf + k, n - k, "\nMachine memory %ld KB free, lowest %ld KB   Spare stack: loop %s, scale %s, load cell %s",
+             (long)(d.memFree / 1024), (long)(d.memLowest / 1024), sl, ss, sc);
+  }
 }
 
 void net_pause(bool p) { g_paused = p; }

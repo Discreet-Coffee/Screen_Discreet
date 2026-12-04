@@ -937,8 +937,8 @@ static void mk_save_card(lv_obj_t *page, int slot, int which) {
   g_lblSaveState[which] = mk_label(cv, "", FONT_S, C_DIM);
   lv_obj_align(g_lblSaveState[which], LV_ALIGN_TOP_MID, 0, 204);
 
-  g_lblInfoBar[which] = mk_label(page, "", FONT_S, C_DIM);
-  lv_obj_set_pos(g_lblInfoBar[which], 16, 510);
+  g_lblInfoBar[which] = mk_label(page, "", &lv_font_montserrat_14, C_DIM);   // two lines: versions, then the machine's memory
+  lv_obj_set_pos(g_lblInfoBar[which], 16, 500);   // under the cards (they end at 496)
 }
 
 static void mk_graph_tile(lv_obj_t *page, int slot) {
@@ -1377,7 +1377,7 @@ static void update_tuning() {
   if (g_curPage == 2 || g_curPage == 3) {
     lv_obj_t *bar = g_lblInfoBar[g_curPage - 2];
     if (bar) {
-      char b[160];
+      char b[320];
       if (!g_tLoaded)      snprintf(b, sizeof(b), "Loading configuration from the machine...");
       else if (g_tDirty)   snprintf(b, sizeof(b), "Unsaved changes - press SAVE to write them to the machine.");
       else                 net_info(b, sizeof(b));
