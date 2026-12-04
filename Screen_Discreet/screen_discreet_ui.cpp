@@ -123,10 +123,9 @@ static bool g_dark = UI_DARK;
 
 #define DEG "\xC2\xB0"     // degree sign in UTF-8
 
-// Temperature on the live graph: this window of degrees fills the graph height.
-// (80 at the bottom, 100 at the top. Widen it if your brew or steam temp is outside this.)
-#define TEMP_CHART_MIN 80.0f
-#define TEMP_CHART_MAX 100.0f
+// Temperature on the live graph: the set temperature is in the middle, with this
+// many degrees above and below it filling the graph height.
+#define TEMP_CHART_HALF_C 10.0f
 #define C_TEMPLINE     lv_color_hex(0xE8462F)
 #define C_TEMPTARGET   C_PICK(0x8A4136, 0xF3A99D)
 
@@ -1125,20 +1124,42 @@ static void clear_chart() {
   lv_chart_refresh(g_chart);
 }
 
-// temperature (deg C) -> chart height (0..120 on the primary axis), clamped
+// temperature (deg C) -> chart height (0..120 on the primary axis), clamped.
+// The set temperature is always in the middle (60), with TEMP_CHART_HALF_C
+// degrees either side, whatever the temperature is set to.
+static float g_tempCentre = NAN;    // the set temperature the lines are drawn around
 static lv_coord_t temp_to_chart(float t) {
-  float v = (t - TEMP_CHART_MIN) / (TEMP_CHART_MAX - TEMP_CHART_MIN) * 120.0f;
+  float v = 60.0f + (t - g_tempCentre) / TEMP_CHART_HALF_C * 60.0f;
   if (v < 0.0f) v = 0.0f;
   if (v > 120.0f) v = 120.0f;
   return (lv_coord_t)v;
 }
 
+// The set temperature has changed (or this is the first reading): move the
+// temperature lines already drawn, so they stay right against the new middle.
+static void centre_temp_lines(float setC) {
+  if (setC == g_tempCentre) return;
+  if (!isnan(g_tempCentre)) {
+    const int shift = (int)lroundf((g_tempCentre - setC) / TEMP_CHART_HALF_C * 60.0f);
+    lv_chart_series_t *sers[2] = {g_serTemp, g_serTempT};
+    const uint16_t n = lv_chart_get_point_count(g_chart);
+    for (int s = 0; s < 2; s++) {
+      lv_coord_t *y = lv_chart_get_y_array(g_chart, sers[s]);
+      for (uint16_t i = 0; i < n; i++) {
+        if (y[i] == LV_CHART_POINT_NONE) continue;
+        const int v = y[i] + shift;
+        y[i] = (lv_coord_t)(v < 0 ? 0 : v > 120 ? 120 : v);
+      }
+    }
+  }
+  g_tempCentre = setC;
+}
+
 static void push_chart(const MachineData &d, bool shot) {
   if (shot) {
-    float wmax = 60.0f;
-    float need = d.targetweight * 1.4f;
-    if (need > wmax) wmax = ceilf(need / 10.0f) * 10.0f;
-    lv_chart_set_range(g_chart, LV_CHART_AXIS_SECONDARY_Y, 0, (lv_coord_t)(wmax * 10));
+    // weight: 0 at the bottom, the target weight at the top (60 g with no weight stop)
+    const float wmax = d.targetweight > 0 ? d.targetweight : 60.0f;
+    lv_chart_set_range(g_chart, LV_CHART_AXIS_SECONDARY_Y, 0, (lv_coord_t)lroundf(wmax * 10));
 
     lv_chart_set_next_value(g_chart, g_serP, (lv_coord_t)(d.pressure * 10.0f));
     if (d.scaleOn) {
@@ -1150,7 +1171,8 @@ static void push_chart(const MachineData &d, bool shot) {
     }
   }
 
-  // temperature always scrolls
+  // temperature always scrolls, around the set temperature
+  centre_temp_lines((float)d.setpoint);
   lv_chart_set_next_value(g_chart, g_serTemp, temp_to_chart(d.temp));
   lv_chart_set_next_value(g_chart, g_serTempT, temp_to_chart((float)d.setpoint));
   lv_chart_refresh(g_chart);
