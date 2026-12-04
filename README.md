@@ -1,6 +1,6 @@
 # Discreet Screen
 
-> **Pre-testing (3 Dec 2026):** the latest changes (pressure profiles, the new scale checks and error E10, flush mode) pass the automated tests but have not been bench tested on a machine yet. Use the tag `v2.0-first-good-shot` for the last version proven on a machine.
+> **Untested (4 Dec 2026):** the latest changes (dark mode, the live graph fixes, pressure profiles, the new scale checks and error E10, flush mode) build and are on the screen, but have not been tested yet. Use the tag `v2.0-first-good-shot` for the last version proven on a machine.
 
 The touchscreen for **Discreet**, the Gaggia Classic controller. It runs on a
 **Waveshare ESP32-S3 Touch LCD 7B** (7 inch, 1024 x 600) and talks to the machine
