@@ -7,10 +7,23 @@ The touchscreen for **Discreet**, the Gaggia Classic controller. It runs on a
 over Wi-Fi: it shows temperature, pressure and the shot graph, and sends the
 button presses to the machine.
 
-![Brew screen](preview_brew.png)
+![Brew screen](images/brew.png)
 
-*(The picture shows an earlier layout: the tabs are now Brew, Controls, Defaults and
-Profiles.)*
+*Near the end of a blooming shot: pre-infusion, bloom, a ramp to 9 bar, a decline towards
+6 bar, the weight stop at 36 g, then the pressure ramping down. The machine's web page looks
+the same.*
+
+| Dark mode | Controls | Defaults |
+| --- | --- | --- |
+| ![Dark mode](images/brew_dark.png) | ![Controls](images/controls.png) | ![Defaults](images/defaults.png) |
+
+| Tuning | Profiles | Building a profile |
+| --- | --- | --- |
+| ![Tuning](images/tuning.png) | ![Profiles](images/profiles.png) | ![Profile editor](images/editor.png) |
+
+| Editing a step |
+| --- |
+| ![Step panel](images/step.png) |
 
 ## The pages
 

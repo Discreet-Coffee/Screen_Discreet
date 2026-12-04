@@ -60,5 +60,5 @@ always uses 400 g. The Brew page has PROFILES at the top and TARE and FLUSH at t
 
 ## Open work
 
-Update `preview_brew.png` (it shows the old tabs). Skorch will check the screen against
+Skorch will check the screen against
 `docs/machine_test_checklist.html` in the machine repo (sections P and S).
