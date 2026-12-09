@@ -91,4 +91,4 @@ Wi-Fi setup screen has MACHINE WI-FI: the same list, but the details go to the m
 "Discreet Coffee" on. The screen follows `wifi.tryId` / `wifi.tryState` in `/api/status`: joined,
 it saves the same network for itself and moves to it (the machine closes its own network 15 s
 later); failed, nothing changes. Until then the screen also tries that network if the
-machine's disappears. Not tested yet.
+machine's disappears. Released 2026-12-09 (v1.3.1, full flash file on the Release); MACHINE WI-FI not tested on hardware yet.
