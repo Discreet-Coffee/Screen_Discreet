@@ -546,10 +546,26 @@ static void wifiLoad() {
   }
 }
 
+// Stop a join that hasn't worked. The Wi-Fi library otherwise keeps retrying it in the
+// background for ever (it treats "network not found" as a passing fault), which keeps the
+// Wi-Fi chip busy and makes every scan fail: a new screen with no Wi-Fi saved, near a
+// machine that is on your Wi-Fi, could never list any networks (fixed in V1.3.3).
+static void stopJoining() {
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect(false, false);
+}
+
 static void wifiScan() {
-  if (WiFi.status() != WL_CONNECTED) WiFi.disconnect(false, false);   // stop a join in progress, or the scan fails
   WiFi.mode(WIFI_STA);
-  int n = WiFi.scanNetworks(false, false);
+  int n = WIFI_SCAN_FAILED;
+  for (int attempt = 1; attempt <= 3 && n < 0; attempt++) {
+    if (WiFi.status() != WL_CONNECTED) {        // a join in progress makes the scan fail
+      stopJoining();
+      vTaskDelay(pdMS_TO_TICKS(attempt * 300)); // give the chip time to stop
+    }
+    n = WiFi.scanNetworks(false, false);
+    Serial.printf("[net] Wi-Fi scan (try %d): %d networks\n", attempt, n);
+  }
   WifiNetwork found[WIFI_SCAN_MAX];
   int k = 0;
   for (int i = 0; i < n; i++) {
@@ -605,7 +621,9 @@ static bool joinWait(const char* ssid, const char* pass) {
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 10000 && !g_wifiChanged && !g_scanRequested) {
     vTaskDelay(pdMS_TO_TICKS(200));
   }
-  return WiFi.status() == WL_CONNECTED;
+  if (WiFi.status() == WL_CONNECTED) return true;   // stays on auto-reconnect, for drop-outs
+  stopJoining();                                    // not joined: don't leave it retrying in the background
+  return false;
 }
 
 static void wifiEnsure() {

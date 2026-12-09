@@ -97,3 +97,11 @@ V1.3.2 (2026-12-09, flashed to Skorch's screen, not tested yet): when Wi-Fi setu
 no network for 30 s, e.g. the screen switched on before the machine), it scans again every 15 s
 and closes by itself once "Discreet Coffee" appears, so the screen joins the machine. It stays
 open once the user taps a network or MACHINE WI-FI, and is never closed when opened by hand.
+
+V1.3.3 (2026-12-10, built, not flashed or tested yet): Wi-Fi scan fix. A new screen with nothing
+saved, near a machine already on home Wi-Fi, listed no networks at all (a builder's report): the
+Wi-Fi library retries "network not found" in the background for ever (auto-reconnect), so the chip
+was always busy joining "Discreet Coffee" and every scan failed. Now a failed join is stopped
+(`stopJoining()`: auto-reconnect off, disconnect; joinWait turns it back on for the next join), and
+the scan waits for the chip and tries up to 3 times, printing "[net] Wi-Fi scan" to the serial port.
+Workaround on older versions: a phone hotspot named "Discreet Coffee", password "discreetcoffee".
