@@ -2634,6 +2634,10 @@ static uint32_t  g_wfmTryId = 0, g_wfmAt = 0;
 static lv_obj_t *g_wfKbOv, *g_wfKbTitle, *g_wfPass;
 static WifiNetwork g_wfNets[WIFI_SCAN_MAX];
 static bool      g_wfScanning = false, g_wfJoining = false, g_wfAutoShown = false, g_wfNoteShown = false;
+// Opened by itself (nothing saved, no network found for 30 s) and not touched yet: it looks
+// again every 15 s, and closes by itself once the machine's own network shows up (V1.3.2).
+static bool      g_wfAutoOpen = false;
+static uint32_t  g_wfAutoScanAt = 0;
 static uint32_t  g_wfJoinAt = 0, g_wfCloseAt = 0;
 static char      g_wfChosen[33] = "";
 
@@ -2680,6 +2684,7 @@ static void wf_join(const char *ssid, const char *pass) {
 static void wf_net_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_wfJoining || g_wfm > WFM_PICK) return;
   const int i = (int)(intptr_t)lv_event_get_user_data(e);
+  g_wfAutoOpen = false;                                // the user is choosing: leave it open
   if (strcmp(g_wfNets[i].ssid, OWN_WIFI_NAME) == 0) {   // not a home network: the screen joins it by itself
     wf_status("That is the coffee machine's own network. The screen joins it by itself when it needs to. "
               "Pick your home Wi-Fi, or tap CLOSE.", C_TEXT);
@@ -2791,6 +2796,7 @@ static void wf_build() {
 
 static void wifi_open() {
   if (!g_wfOv) wf_build();
+  g_wfAutoOpen = false;                                // opened by the user (the automatic open sets it after)
   char ssid[33], b[120];
   if (net_wifi_saved(ssid, sizeof(ssid)))
     snprintf(b, sizeof(b), "Choose the same network as the coffee machine.   Saved now: %s", ssid);
@@ -2812,6 +2818,7 @@ static void wifi_open() {
 // the machine meanwhile (no setup mode), and saves the same network once the machine has joined.
 static void wifi_open_machine() {
   if (!g_wfOv) wf_build();
+  g_wfAutoOpen = false;
   lv_obj_clear_flag(g_wfOv, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(g_wfKbOv, LV_OBJ_FLAG_HIDDEN);
   set_text(g_wfTitle, LV_SYMBOL_WIFI "  MACHINE WI-FI");
@@ -2941,13 +2948,28 @@ static void wifi_tick(int link, const MachineData &d, bool online) {
   if (g_noWifiSetSince && lv_tick_elaps(g_noWifiSetSince) > 30000 && !g_wfAutoShown) {
     g_wfAutoShown = true;
     wifi_open();
+    g_wfAutoOpen = true;
+    g_wfAutoScanAt = lv_tick_get();
   }
-  if (!wifi_is_open()) return;
+  if (!wifi_is_open()) { g_wfAutoOpen = false; return; }
+  if (g_wfAutoOpen && g_wfm == WFM_OFF && !g_wfJoining && !g_wfScanning && !g_wfCloseAt &&
+      lv_tick_elaps(g_wfAutoScanAt) > 15000) {
+    g_wfAutoScanAt = lv_tick_get();
+    wf_scan();                                         // the machine may have started its network since
+  }
   if (g_wfScanning) {
     const int n = net_wifi_scan_results(g_wfNets, WIFI_SCAN_MAX);
     if (n >= 0) {
       g_wfScanning = false;
       wf_fill(n);
+      bool machineSeen = false;
+      for (int i = 0; i < n; i++) if (strcmp(g_wfNets[i].ssid, OWN_WIFI_NAME) == 0) machineSeen = true;
+      if (g_wfAutoOpen && machineSeen && !g_wfJoining && g_wfm == WFM_OFF) {
+        g_wfAutoOpen = false;                          // the screen joins it once this closes
+        wf_status("Found the coffee machine's own network. Joining it...", C_GREEN);
+        g_wfCloseAt = lv_tick_get();
+        return;
+      }
       if (g_wfNoteShown) g_wfNoteShown = false;        // keep the note
       else if (!g_wfJoining)
         wf_status(n ? "Tap your network." : "No networks found. Move the screen nearer the router, then tap SCAN AGAIN.",
