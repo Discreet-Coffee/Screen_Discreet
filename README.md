@@ -1,6 +1,6 @@
 # Discreet Screen
 
-> **Stable release: V1.1.1 (5 Dec 2026),** for machine firmware [V2.1.2](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.1.2). Tested over many shots on the developer's machine. Edge cases may still turn up, so please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
+> **Latest release: V1.3.1 (9 Dec 2026),** for machine firmware [V2.2.1](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.2.1): the machine's own Wi-Fi, and its Wi-Fi set from the screen. The last release tested over many shots is V1.1.1 (with machine V2.1.2). Edge cases may still turn up, so please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
 
 The touchscreen for **Discreet**, the Gaggia Classic controller. It runs on a
 **Waveshare ESP32-S3 Touch LCD 7B** (7 inch, 1024 x 600) and talks to the machine
@@ -75,6 +75,29 @@ version 1**, use the tag **`v1-compatible`** (backwards compatible with v1):
 or on GitHub choose **Tags → v1-compatible**. It has everything except the alert
 pop-ups, which need V2. Its own README has the build steps.
 
+## Install without building (easiest)
+
+1. Download `Screen_Discreet_V1.x.x_full_flash_at_0x0.bin` from the
+   [latest release](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest).
+2. Plug the screen in by USB. In **Chrome or Edge**, open
+   <https://espressif.github.io/esptool-js/>, set the baud rate to 921600, click
+   **Connect** and pick the port. If it won't connect, hold the BOOT button while connecting.
+3. Set the flash address to **0x0**, choose the file, and click **Program**.
+4. Start the coffee machine. With no Wi-Fi set (machine V2.2.1 or later, SD card copied as it
+   is), it runs its own network **Discreet Coffee** and the screen joins it by itself: the top
+   bar says **Discreet AP**.
+5. Set the Wi-Fi for both: **Defaults → WI-FI → MACHINE WI-FI**, tap your network and type its
+   password. The machine joins it, and the screen saves the same network and moves too. If
+   the password is wrong, nothing changes: try again.
+
+**No Wi-Fi? It still works.** A machine with no Wi-Fi set, or that can't join yours, runs
+Discreet Coffee, and the screen joins it by itself. If neither your Wi-Fi nor the machine's
+network is found, Wi-Fi setup opens. To put the screen on a different network from the
+machine: **Defaults → WI-FI** and tap a network (that sets the screen's own Wi-Fi only).
+
+The file holds no Wi-Fi details: they are typed in on the screen and kept in its own memory.
+To change network later: **Defaults → WI-FI**, or tap the red "No Wi-Fi" banner.
+
 ## Board settings (Arduino IDE, Tools menu)
 
 | Setting | Value |
@@ -89,13 +112,11 @@ pop-ups, which need V2. Its own README has the build steps.
 ## First build
 
 1. Copy the libraries into your Arduino `libraries` folder.
-2. In the `Screen_Discreet` folder, copy `screen_discreet_wifi_secrets_example.h` to
-   `screen_discreet_wifi_secrets.h` and put in your Wi-Fi name and password. This file
-   is never uploaded to GitHub.
-3. Check `Screen_Discreet/screen_discreet_config.h`. The defaults find the machine at
+2. Check `Screen_Discreet/screen_discreet_config.h`. The defaults find the machine at
    `discreet.local`.
-4. Open the `Screen_Discreet` folder (`Screen_Discreet.ino`) in the Arduino IDE, choose
+3. Open the `Screen_Discreet` folder (`Screen_Discreet.ino`) in the Arduino IDE, choose
    the board settings above and upload over USB.
+4. On first start, choose your Wi-Fi on the screen (see above).
 
 After the first upload, updates can go over Wi-Fi: the screen shows up in the
 Arduino IDE port list as `discreet-screen`.

@@ -208,6 +208,10 @@ static void build_profiles_page(lv_obj_t *page);
 static void build_editor_page(lv_obj_t *page);
 static void profiles_on_show();
 static void fmt_bar(char *b, size_t n, float v);
+static void wifi_open();        // the Wi-Fi setup screen
+static void wifi_tick(int link, const MachineData &d, bool online);
+static void wifi_open_note(const char *note);   // Wi-Fi setup, with a note
+static void wifi_open_machine();                // MACHINE WI-FI
 
 // ------------------------------------------------------------- helpers -----
 static void set_text(lv_obj_t *l, const char *s) {
@@ -991,18 +995,25 @@ static void dark_sw_cb(lv_event_t *e) {
   lv_timer_set_repeat_count(t, 1);
 }
 
+static void wifi_btn_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) wifi_open();
+}
+
+// "Screen" tile on the Defaults page: dark mode, and the Wi-Fi setup screen.
 static void mk_dark_card(lv_obj_t *page, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
-  lv_obj_t *t = mk_label(c, "DARK MODE", FONT_S, C_DIM);
+  lv_obj_t *t = mk_label(c, "SCREEN", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
-  g_darkNote = mk_label(c, "this screen only\n(it restarts)", FONT_S, C_DIM);
-  lv_obj_set_style_text_align(g_darkNote, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(g_darkNote, LV_ALIGN_TOP_MID, 0, 70);
+  lv_obj_t *dl = mk_label(c, "Dark mode", FONT_M, C_TEXT);
+  lv_obj_set_pos(dl, 16, 56);
+  g_darkNote = mk_label(c, "restarts the screen", FONT_XS, C_DIM);
+  lv_obj_set_pos(g_darkNote, 16, 104);
+  mk_btn(c, LV_SYMBOL_WIFI "  WI-FI", 14, 150, 214, 70, C_BLUE, C_WHITE, FONT_M, wifi_btn_cb, NULL);
   lv_obj_t *sw = lv_switch_create(c);
-  lv_obj_set_size(sw, 110, 56);
-  lv_obj_align(sw, LV_ALIGN_TOP_MID, 0, 150);
+  lv_obj_set_size(sw, 84, 44);
+  lv_obj_set_pos(sw, 142, 48);
   lv_obj_set_style_bg_color(sw, C_GREY, LV_PART_MAIN);
   lv_obj_set_style_bg_color(sw, C_BLUE, (lv_style_selector_t)(LV_PART_INDICATOR | LV_STATE_CHECKED));
   if (g_dark) lv_obj_add_state(sw, LV_STATE_CHECKED);
@@ -2261,8 +2272,12 @@ static void profiles_tick() {
 #define ALERT_REMEMBER         30
 #define KEY_NO_WIFI            0xFFFFFF01u
 #define KEY_NO_MACHINE         0xFFFFFF02u
+#define KEY_OWN_WIFI           0xFFFFFF03u    // the machine is on its own network (amber, OK)
+#define KEY_HOME_BACK          0xFFFFFF04u    // your Wi-Fi is back: switch? (amber, STAY / SWITCH BACK)
 
-struct PopupItem { uint32_t key; char code[16]; char title[48]; char advice[224]; bool latched; bool scale; };   // scale: E10, with Continue
+struct PopupItem { uint32_t key; char code[16]; char title[48]; char advice[224]; bool latched; bool scale; bool wifi; bool amber; bool question; };
+// scale: E10, with Continue; wifi: No Wi-Fi, with Change Wi-Fi; amber: the machine's Wi-Fi
+// (not an error); question: your Wi-Fi is back, STAY or SWITCH BACK
 static PopupItem g_popQ[6];
 static int       g_popN = 0;
 static AlertInfo g_msgQ[6];
@@ -2276,6 +2291,7 @@ static bool      g_alertFirst = true;
 static MachineAlerts g_al;
 static uint32_t  g_offlineSince = 0;
 static bool      g_screenAlertQueued = false;
+static lv_obj_t *g_popBox = NULL;
 static lv_obj_t *g_popOv, *g_popCode, *g_popTitle, *g_popAdvice, *g_popNote, *g_popOk, *g_popContinue;
 static lv_obj_t *g_msgBox, *g_msgLbl;
 
@@ -2299,11 +2315,21 @@ static void popup_show_next() {
   set_text(g_popTitle, p.title);
   set_text(g_popAdvice, p.advice);
   set_text(g_popNote, p.latched ? "Locked until the machine is switched off and on." : "");
-  // E10 (scale problem): OK on the left, CONTINUE WITH SHOT on the right
-  lv_obj_set_pos(g_popOk, p.scale ? 40 : 220, 262);
-  lv_obj_set_width(g_popOk, p.scale ? 180 : 200);
-  if (p.scale) lv_obj_clear_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
-  else         lv_obj_add_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
+  // E10 (scale problem): OK on the left, CONTINUE WITH SHOT on the right.
+  // No Wi-Fi: OK on the left, CHANGE WI-FI on the right.
+  // Your Wi-Fi is back: STAY on the left, SWITCH BACK on the right.
+  const lv_color_t col = p.amber ? C_AMBER : C_RED;
+  lv_obj_set_style_border_color(g_popBox, col, 0);
+  lv_obj_set_style_text_color(g_popCode, col, 0);
+  lv_obj_set_style_bg_color(g_popOk, col, 0);
+  set_text(btn_label(g_popOk), p.question ? "STAY" : "OK");
+  const bool two = p.scale || p.wifi || p.question;
+  lv_obj_set_pos(g_popOk, two ? 40 : 220, 262);
+  lv_obj_set_width(g_popOk, two ? 180 : 200);
+  set_text(btn_label(g_popContinue), p.question ? "SWITCH BACK" : p.wifi ? "CHANGE WI-FI" : "CONTINUE WITH SHOT");
+  lv_obj_set_style_bg_color(g_popContinue, (p.wifi || p.question) ? C_BLUE : C_GREEN, 0);
+  if (two) lv_obj_clear_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
+  else     lv_obj_add_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
   lv_obj_clear_flag(g_popOv, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -2323,21 +2349,33 @@ static void popup_queue(uint32_t key, const char *code, const char *title, const
   snprintf(p.advice, sizeof(p.advice), "%s", advice);
   p.latched = latched;
   p.scale = strcmp(code, "ERROR E10") == 0;
+  p.wifi = key == KEY_NO_WIFI;
+  p.amber = key == KEY_OWN_WIFI || key == KEY_HOME_BACK;
+  p.question = key == KEY_HOME_BACK;
   if (g_popN == 1) popup_show_next();
 }
 
 static void popup_ok_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_popN == 0) return;
-  alert_remember(g_popQ[0].key);
+  if (g_popQ[0].question) net_send_command("wifiStayOwn");   // asked again next time your Wi-Fi comes back
+  else                    alert_remember(g_popQ[0].key);
   popup_remove(0);
   popup_show_next();
 }
 
-// E10: start the pump without the scale (no weight stop for this shot)
+// E10: start the pump without the scale (no weight stop for this shot).
+// No Wi-Fi: open the Wi-Fi setup screen.
 static void popup_continue_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_popN == 0) return;
-  net_send_command("continueShot");
-  alert_remember(g_popQ[0].key);
+  if (g_popQ[0].question) {
+    // switch back. The screen must know your Wi-Fi to follow the machine there.
+    if (net_wifi_saved(NULL, 0)) net_send_command("wifiUseHome");
+    else                          wifi_open_note("First choose your home Wi-Fi here, so the screen can follow the machine back to it. Then tap SWITCH BACK again.");
+  } else {
+    if (g_popQ[0].wifi) wifi_open();
+    else                net_send_command("continueShot");
+    alert_remember(g_popQ[0].key);
+  }
   popup_remove(0);
   popup_show_next();
 }
@@ -2377,6 +2415,7 @@ static void alerts_build() {
   lv_obj_clear_flag(g_popOv, LV_OBJ_FLAG_SCROLLABLE);
 
   lv_obj_t *box = lv_obj_create(g_popOv);
+  g_popBox = box;
   lv_obj_set_size(box, 640, 360);
   lv_obj_center(box);
   lv_obj_set_style_bg_color(box, C_CARD, 0);
@@ -2436,14 +2475,17 @@ static void alerts_screen_tick(bool online, int link) {
     }
     return;
   }
+  if (link == NET_NO_WIFI_SET) return;            // the Wi-Fi setup screen asks instead
   if (g_offlineSince == 0) { g_offlineSince = lv_tick_get(); return; }
   if (g_screenAlertQueued || lv_tick_elaps(g_offlineSince) < SCREEN_ALERT_AFTER_MS) return;
   g_screenAlertQueued = true;
-  if (link == NET_WIFI_DOWN)
-    popup_queue(KEY_NO_WIFI, "SCREEN", "No Wi-Fi",
-                "The screen can't connect to " WIFI_SSID ". Check the router, and the Wi-Fi name and "
-                "password in screen_discreet_wifi_secrets.h.", false);
-  else
+  if (link == NET_WIFI_DOWN) {
+    char ssid[33], advice[224];
+    net_wifi_saved(ssid, sizeof(ssid));
+    snprintf(advice, sizeof(advice), "The screen can't join %s. Check the router is on. "
+             "If the Wi-Fi name or password has changed, tap CHANGE WI-FI.", ssid);
+    popup_queue(KEY_NO_WIFI, "SCREEN", "No Wi-Fi", advice, false);
+  } else
     popup_queue(KEY_NO_MACHINE, "SCREEN", "Machine not found",
                 "Wi-Fi is fine, but the screen can't reach the coffee machine (" MACHINE_HOST "). "
                 "Check the machine is switched on.", false);
@@ -2502,6 +2544,7 @@ static void ui_tick(lv_timer_t *t) {
   bool online = net_get_data(d);
   int link = net_link_state();
   alerts_tick(online, link);
+  wifi_tick(link, d, online);
   profiles_tick();
   calib_tick();
   apply_limits();
@@ -2510,7 +2553,7 @@ static void ui_tick(lv_timer_t *t) {
   // connection indicator and banner (red strip of the machine's active errors while online)
   if (online) {
     lv_obj_set_style_bg_color(g_dot, C_GREEN, 0);
-    set_text(g_lblConn, "Online");
+    set_text(g_lblConn, net_on_own() ? "Discreet AP" : "Online");   // on the machine's own network (access point)
     if (g_al.activeCount > 0) {
       char b[200] = "";
       for (int i = 0; i < g_al.activeCount; i++) {
@@ -2524,12 +2567,15 @@ static void ui_tick(lv_timer_t *t) {
     } else {
       lv_obj_add_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
     }
-  } else if (link == NET_WIFI_DOWN) {
+  } else if (link == NET_WIFI_DOWN || link == NET_NO_WIFI_SET) {
     lv_obj_set_style_bg_color(g_dot, C_RED, 0);
     set_text(g_lblConn, "No Wi-Fi");
     lv_obj_set_style_bg_color(g_banner, C_RED, 0);
     lv_obj_set_style_text_color(g_bannerLbl, C_WHITE, 0);
-    set_text(g_bannerLbl, "NO WI-FI  -  connecting to " WIFI_SSID " ...");
+    char b[120], ssid[33];
+    if (link == NET_NO_WIFI_SET) snprintf(b, sizeof(b), "NO WI-FI SET UP  -  tap here to choose your network");
+    else { net_wifi_saved(ssid, sizeof(ssid)); snprintf(b, sizeof(b), "NO WI-FI  -  joining %s ...  (tap to change)", ssid); }
+    set_text(g_bannerLbl, b);
     lv_obj_clear_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
   } else {
     lv_obj_set_style_bg_color(g_dot, C_AMBER, 0);
@@ -2573,6 +2619,357 @@ static void ui_tick(lv_timer_t *t) {
 }
 
 // ---------------------------------------------------------------- init -----
+// ------------------------------------------------------------ Wi-Fi setup ----
+// Full screen: the networks the screen can see (strongest first). Tap one, type its
+// password on the keyboard, and the screen joins it and keeps it (net_wifi_set).
+// Opens by itself when no Wi-Fi is saved yet; also from Defaults > WI-FI, the red
+// "No Wi-Fi" banner and the No Wi-Fi pop-up. Built the first time it is opened.
+#define WIFI_JOIN_TIMEOUT_MS 15000
+static lv_obj_t *g_wfOv = NULL, *g_wfList, *g_wfStatus, *g_wfNow, *g_wfTitle, *g_wfMachineBtn;
+// MACHINE WI-FI (machine V2.2.1): the list sets the machine's Wi-Fi instead of the screen's.
+// The machine tries it at once; once it has joined, the screen moves to it too.
+enum { WFM_OFF = 0, WFM_PICK, WFM_SENDING, WFM_TRYING, WFM_FOLLOWING };
+static int       g_wfm = WFM_OFF;
+static uint32_t  g_wfmTryId = 0, g_wfmAt = 0;
+static lv_obj_t *g_wfKbOv, *g_wfKbTitle, *g_wfPass;
+static WifiNetwork g_wfNets[WIFI_SCAN_MAX];
+static bool      g_wfScanning = false, g_wfJoining = false, g_wfAutoShown = false, g_wfNoteShown = false;
+static uint32_t  g_wfJoinAt = 0, g_wfCloseAt = 0;
+static char      g_wfChosen[33] = "";
+
+static bool wifi_is_open() { return g_wfOv && !lv_obj_has_flag(g_wfOv, LV_OBJ_FLAG_HIDDEN); }
+
+static void wf_status(const char *t, lv_color_t c) {
+  lv_obj_set_style_text_color(g_wfStatus, c, 0);
+  set_text(g_wfStatus, t);
+}
+
+static void wf_scan() {
+  lv_obj_clean(g_wfList);
+  net_wifi_scan();
+  g_wfScanning = true;
+  if (!g_wfJoining) wf_status("Looking for Wi-Fi networks...", C_TEXT);
+}
+
+static void wifi_close() {
+  if (!g_wfOv) return;
+  lv_obj_add_flag(g_wfKbOv, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(g_wfOv, LV_OBJ_FLAG_HIDDEN);
+  g_wfJoining = false;
+  g_wfCloseAt = 0;
+  g_wfm = WFM_OFF;
+  net_wifi_setup_mode(false);
+}
+
+static void wf_join(const char *ssid, const char *pass) {
+  if (g_wfm == WFM_PICK) {                              // for the machine
+    net_machine_wifi(ssid, pass);
+    g_wfm = WFM_SENDING;
+    g_wfmAt = lv_tick_get();
+    wf_status("Sending it to the machine...", C_TEXT);
+    return;
+  }
+  net_wifi_set(ssid, pass);
+  g_wfJoining = true;
+  g_wfJoinAt = lv_tick_get();
+  char b[80];
+  snprintf(b, sizeof(b), "Joining %s ...", ssid);
+  wf_status(b, C_TEXT);
+}
+
+static void wf_net_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_wfJoining || g_wfm > WFM_PICK) return;
+  const int i = (int)(intptr_t)lv_event_get_user_data(e);
+  if (strcmp(g_wfNets[i].ssid, OWN_WIFI_NAME) == 0) {   // not a home network: the screen joins it by itself
+    wf_status("That is the coffee machine's own network. The screen joins it by itself when it needs to. "
+              "Pick your home Wi-Fi, or tap CLOSE.", C_TEXT);
+    return;
+  }
+  snprintf(g_wfChosen, sizeof(g_wfChosen), "%s", g_wfNets[i].ssid);
+  if (g_wfNets[i].open) { wf_join(g_wfChosen, ""); return; }
+  char b[64];
+  snprintf(b, sizeof(b), "PASSWORD FOR  %s", g_wfChosen);
+  set_text(g_wfKbTitle, b);
+  lv_textarea_set_text(g_wfPass, "");
+  lv_obj_clear_flag(g_wfKbOv, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void wf_kb_cb(lv_event_t *e) {
+  const lv_event_code_t code = lv_event_get_code(e);
+  if (code == LV_EVENT_READY) {
+    lv_obj_add_flag(g_wfKbOv, LV_OBJ_FLAG_HIDDEN);
+    wf_join(g_wfChosen, lv_textarea_get_text(g_wfPass));
+  } else if (code == LV_EVENT_CANCEL) {
+    lv_obj_add_flag(g_wfKbOv, LV_OBJ_FLAG_HIDDEN);
+  }
+}
+
+static void wf_btn_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  const intptr_t which = (intptr_t)lv_event_get_user_data(e);
+  if (which == 0)      wf_scan();
+  else if (which == 2) wifi_open_machine();
+  else                 wifi_close();
+}
+
+static void wf_fill(int n) {
+  lv_obj_clean(g_wfList);
+  for (int i = 0; i < n; i++) {
+    lv_obj_t *r = mk_btn(g_wfList, "", 0, 0, 620, 64, C_BTN, C_TEXT, FONT_M, wf_net_cb, (void *)(intptr_t)i);
+    lv_obj_t *l = btn_label(r);
+    lv_label_set_text(l, g_wfNets[i].ssid);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(l, 420);
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, 8, 0);
+    const int rssi = g_wfNets[i].rssi;
+    char s[32];
+    snprintf(s, sizeof(s), "%s%s", rssi >= -60 ? "strong" : rssi >= -72 ? "good" : "weak",
+             strcmp(g_wfNets[i].ssid, OWN_WIFI_NAME) == 0 ? ",  the machine" : g_wfNets[i].open ? ",  no password" : "");
+    lv_obj_t *sl = mk_label(r, s, FONT_S, C_DIM);
+    lv_obj_align(sl, LV_ALIGN_RIGHT_MID, -8, 0);
+  }
+}
+
+static void wf_build() {
+  g_wfOv = lv_obj_create(lv_layer_top());
+  lv_obj_set_pos(g_wfOv, 0, 0);
+  lv_obj_set_size(g_wfOv, SCR_W, SCR_H);
+  lv_obj_set_style_bg_color(g_wfOv, C_BG, 0);
+  lv_obj_set_style_bg_opa(g_wfOv, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(g_wfOv, 0, 0);
+  lv_obj_set_style_radius(g_wfOv, 0, 0);
+  lv_obj_set_style_pad_all(g_wfOv, 0, 0);
+  lv_obj_clear_flag(g_wfOv, LV_OBJ_FLAG_SCROLLABLE);
+
+  g_wfTitle = mk_label(g_wfOv, "", FONT_L, C_TEXT);
+  lv_obj_set_pos(g_wfTitle, 40, 28);
+  g_wfNow = mk_label(g_wfOv, "", FONT_S, C_DIM);
+  lv_obj_set_pos(g_wfNow, 40, 80);
+
+  g_wfList = lv_obj_create(g_wfOv);
+  lv_obj_set_pos(g_wfList, 40, 120);
+  lv_obj_set_size(g_wfList, 640, 456);
+  lv_obj_set_style_bg_opa(g_wfList, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(g_wfList, 0, 0);
+  lv_obj_set_style_pad_all(g_wfList, 0, 0);
+  lv_obj_set_style_pad_row(g_wfList, 10, 0);
+  lv_obj_set_flex_flow(g_wfList, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_scroll_dir(g_wfList, LV_DIR_VER);
+
+  mk_btn(g_wfOv, "SCAN AGAIN", 712, 120, 272, 70, C_BLUE, C_WHITE, FONT_M, wf_btn_cb, (void *)(intptr_t)0);
+  mk_btn(g_wfOv, "CLOSE", 712, 202, 272, 70, C_BTN, C_TEXT, FONT_M, wf_btn_cb, (void *)(intptr_t)1);
+  g_wfMachineBtn = mk_btn(g_wfOv, "MACHINE WI-FI", 712, 284, 272, 70, C_TEAL, C_WHITE, FONT_M, wf_btn_cb, (void *)(intptr_t)2);
+  g_wfStatus = mk_label(g_wfOv, "", FONT_S, C_TEXT);
+  lv_label_set_long_mode(g_wfStatus, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_wfStatus, 272);
+  lv_obj_set_pos(g_wfStatus, 712, 376);
+
+  // the password keyboard, over the list
+  g_wfKbOv = mk_overlay();
+  g_wfKbTitle = mk_label(g_wfKbOv, "", FONT_S, C_WHITE);
+  lv_obj_set_pos(g_wfKbTitle, 112, 104);
+  g_wfPass = lv_textarea_create(g_wfKbOv);
+  lv_obj_set_pos(g_wfPass, 112, 134);
+  lv_obj_set_size(g_wfPass, 800, 64);
+  lv_textarea_set_one_line(g_wfPass, true);
+  lv_textarea_set_max_length(g_wfPass, 63);
+  lv_obj_set_style_text_font(g_wfPass, FONT_L, 0);
+  lv_obj_set_style_bg_color(g_wfPass, C_CARD, 0);
+  lv_obj_set_style_text_color(g_wfPass, C_TEXT, 0);
+  lv_obj_set_style_border_color(g_wfPass, C_BORDER, 0);
+  lv_obj_t *h = mk_label(g_wfKbOv, "Capitals count. Tap the tick to join, or the keyboard key to go back.", FONT_XS, C_WHITE);
+  lv_obj_set_pos(h, 112, 208);
+  lv_obj_t *kb = lv_keyboard_create(g_wfKbOv);
+  lv_obj_set_style_bg_color(kb, C_BG, 0);
+  lv_obj_set_style_bg_color(kb, C_BTN, LV_PART_ITEMS);
+  lv_obj_set_style_text_color(kb, C_TEXT, LV_PART_ITEMS);
+  lv_obj_set_size(kb, SCR_W, 300);
+  lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+  lv_keyboard_set_textarea(kb, g_wfPass);
+  lv_obj_add_event_cb(kb, wf_kb_cb, LV_EVENT_ALL, NULL);
+}
+
+static void wifi_open() {
+  if (!g_wfOv) wf_build();
+  char ssid[33], b[120];
+  if (net_wifi_saved(ssid, sizeof(ssid)))
+    snprintf(b, sizeof(b), "Choose the same network as the coffee machine.   Saved now: %s", ssid);
+  else
+    snprintf(b, sizeof(b), "Choose the same network as the coffee machine.");
+  set_text(g_wfNow, b);
+  set_text(g_wfTitle, LV_SYMBOL_WIFI "  SCREEN WI-FI");
+  lv_obj_clear_flag(g_wfMachineBtn, LV_OBJ_FLAG_HIDDEN);
+  g_wfm = WFM_OFF;
+  g_wfJoining = false;
+  g_wfCloseAt = 0;
+  lv_obj_add_flag(g_wfKbOv, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(g_wfOv, LV_OBJ_FLAG_HIDDEN);
+  net_wifi_setup_mode(true);
+  wf_scan();
+}
+
+// MACHINE WI-FI: the same list, but for the coffee machine. The screen stays connected to
+// the machine meanwhile (no setup mode), and saves the same network once the machine has joined.
+static void wifi_open_machine() {
+  if (!g_wfOv) wf_build();
+  lv_obj_clear_flag(g_wfOv, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(g_wfKbOv, LV_OBJ_FLAG_HIDDEN);
+  set_text(g_wfTitle, LV_SYMBOL_WIFI "  MACHINE WI-FI");
+  set_text(g_wfNow, "Choose the Wi-Fi for the coffee machine. The screen moves to it too.");
+  lv_obj_add_flag(g_wfMachineBtn, LV_OBJ_FLAG_HIDDEN);
+  g_wfJoining = false;
+  g_wfCloseAt = 0;
+  net_wifi_setup_mode(false);
+  MachineData d;
+  if (!net_get_data(d)) {
+    g_wfm = WFM_OFF;
+    lv_obj_clean(g_wfList);
+    wf_status("The screen can't reach the machine, so it can't set its Wi-Fi. Wait until it shows Online or Discreet AP.", C_RED);
+    return;
+  }
+  g_wfm = WFM_PICK;
+  wf_scan();
+}
+
+// Opens Wi-Fi setup with a note in place of "Looking for Wi-Fi networks...".
+static void wifi_open_note(const char *note) {
+  wifi_open();
+  wf_status(note, C_AMBER);
+  g_wfNoteShown = true;
+}
+
+static void banner_cb(lv_event_t *e) {
+  (void)e;
+  const int link = net_link_state();
+  if (link == NET_WIFI_DOWN || link == NET_NO_WIFI_SET) wifi_open();
+}
+
+// The machine's own network (machine V2.2.0): an amber box (OK) while it is on it, and
+// the question when your Wi-Fi is back (STAY / SWITCH BACK). Both close by themselves
+// once they no longer apply.
+static void popup_drop(uint32_t key) {
+  for (int i = g_popN - 1; i >= 0; i--) {
+    if (g_popQ[i].key != key) continue;
+    popup_remove(i);
+    if (i == 0) popup_show_next();
+  }
+}
+
+static void wifi_machine_tick(const MachineData &d, bool online) {
+  if (!online || d.wifiMode < 0) return;               // not reachable, or an older machine
+  if (d.wifiMode == 1) {
+    const char *title, *advice;
+    if (strcmp(d.wifiReason, "notSet") == 0) {
+      title = "Machine's own Wi-Fi";
+      advice = "No Wi-Fi is set up on the machine, so it runs its own network, Discreet Coffee. Everything works. "
+               "To connect it to your Wi-Fi: Defaults, WI-FI, then MACHINE WI-FI.";
+    } else if (strcmp(d.wifiReason, "dropped") == 0) {
+      title = "Your Wi-Fi dropped";
+      advice = "So the machine started its own network, Discreet Coffee. Everything still works. "
+               "It keeps trying your Wi-Fi, and asks before going back to it.";
+    } else {
+      title = "Couldn't join your Wi-Fi";
+      advice = "The machine couldn't join your Wi-Fi, so it started its own network, Discreet Coffee. "
+               "Everything still works. Check the Wi-Fi name and password in the machine's config.json.";
+    }
+    popup_queue(KEY_OWN_WIFI, "WI-FI", title, advice, false);
+  } else {                                             // back on your Wi-Fi: show it again next time
+    popup_drop(KEY_OWN_WIFI);
+    alert_forget(KEY_OWN_WIFI);
+  }
+  if (d.wifiHomeBack)
+    popup_queue(KEY_HOME_BACK, "WI-FI", "Your Wi-Fi is back",
+                "Switch the machine back to your Wi-Fi? This closes its own network, Discreet Coffee, "
+                "and the screen follows it.", false);
+  else
+    popup_drop(KEY_HOME_BACK);
+}
+
+// MACHINE WI-FI: follows the machine's try (/api/status "wifi": tryId, tryState).
+static void wf_machine_tick(const MachineData &d) {
+  char b[160], m[96];
+  if (g_wfm == WFM_SENDING) {
+    uint32_t id = 0;
+    const int s = net_machine_wifi_status(&id, m, sizeof(m));
+    if (s == MW_SENT) {
+      g_wfm = WFM_TRYING; g_wfmTryId = id; g_wfmAt = lv_tick_get();
+      snprintf(b, sizeof(b), "The machine is joining %s ... (up to 20 s)", g_wfChosen);
+      wf_status(b, C_TEXT);
+    } else if (s == MW_FAILED) {
+      g_wfm = WFM_PICK; net_wifi_next_clear();
+      snprintf(b, sizeof(b), "Not sent: %s.", m);
+      wf_status(b, C_RED);
+    }
+  } else if (g_wfm == WFM_TRYING) {
+    const bool ours = d.wifiTryId == g_wfmTryId;
+    if (ours && d.wifiTryState == 2) {
+      g_wfm = WFM_FOLLOWING; g_wfmAt = lv_tick_get();
+      net_wifi_use_next();
+      snprintf(b, sizeof(b), "The machine joined %s. The screen is moving to it too...", g_wfChosen);
+      wf_status(b, C_GREEN);
+    } else if (ours && d.wifiTryState == 3) {
+      g_wfm = WFM_PICK; net_wifi_next_clear();
+      snprintf(b, sizeof(b), "The machine couldn't join %s. Check the password and try again. Nothing else changed.", g_wfChosen);
+      wf_status(b, C_RED);
+    } else if (lv_tick_elaps(g_wfmAt) > 45000) {
+      // lost touch: the screen tries the new network itself if the machine's disappears
+      g_wfm = WFM_PICK;
+      wf_status("No answer from the machine. It may have moved to the new Wi-Fi: the screen will look for it there too.", C_AMBER);
+    }
+  } else if (g_wfm == WFM_FOLLOWING) {
+    if (lv_tick_elaps(g_wfmAt) > 1500 && net_wifi_connected()) {
+      g_wfm = WFM_OFF;
+      snprintf(b, sizeof(b), "Done. The machine and the screen are both on %s.", g_wfChosen);
+      wf_status(b, C_GREEN);
+      g_wfCloseAt = lv_tick_get();
+    } else if (lv_tick_elaps(g_wfmAt) > 30000) {
+      g_wfm = WFM_OFF;
+      snprintf(b, sizeof(b), "The machine is on %s, but the screen couldn't join it. Tap CLOSE, open WI-FI again and choose it for the screen.", g_wfChosen);
+      wf_status(b, C_RED);
+    }
+  }
+}
+
+static uint32_t g_noWifiSetSince = 0;
+
+static void wifi_tick(int link, const MachineData &d, bool online) {
+  wifi_machine_tick(d, online);
+  // nothing saved and the machine's own network not found either: ask (after 30 s, so a
+  // machine that is still starting its own network gets the chance)
+  if (link != NET_NO_WIFI_SET) g_noWifiSetSince = 0;
+  else if (g_noWifiSetSince == 0) g_noWifiSetSince = lv_tick_get();
+  if (g_noWifiSetSince && lv_tick_elaps(g_noWifiSetSince) > 30000 && !g_wfAutoShown) {
+    g_wfAutoShown = true;
+    wifi_open();
+  }
+  if (!wifi_is_open()) return;
+  if (g_wfScanning) {
+    const int n = net_wifi_scan_results(g_wfNets, WIFI_SCAN_MAX);
+    if (n >= 0) {
+      g_wfScanning = false;
+      wf_fill(n);
+      if (g_wfNoteShown) g_wfNoteShown = false;        // keep the note
+      else if (!g_wfJoining)
+        wf_status(n ? "Tap your network." : "No networks found. Move the screen nearer the router, then tap SCAN AGAIN.",
+                  n ? C_TEXT : C_RED);
+    }
+  }
+  char b[120];
+  if (g_wfJoining && lv_tick_elaps(g_wfJoinAt) > 1000 && net_wifi_connected()) {
+    g_wfJoining = false;
+    snprintf(b, sizeof(b), "Connected to %s. Saved: the screen will use it from now on.", g_wfChosen);
+    wf_status(b, C_GREEN);
+    g_wfCloseAt = lv_tick_get();
+  } else if (g_wfJoining && lv_tick_elaps(g_wfJoinAt) > WIFI_JOIN_TIMEOUT_MS) {
+    g_wfJoining = false;
+    net_wifi_cancel();                                 // back to the network that worked (if any)
+    snprintf(b, sizeof(b), "Couldn't join %s. Check the password and try again.", g_wfChosen);
+    wf_status(b, C_RED);
+  }
+  wf_machine_tick(d);
+  if (g_wfCloseAt && lv_tick_elaps(g_wfCloseAt) > 2500) wifi_close();
+}
+
 void ui_init() {
   g_graphSecs = load_graph_secs();                // before the graph is created
   g_dark = load_dark();                           // before anything is drawn
@@ -2600,6 +2997,8 @@ void ui_init() {
   lv_obj_clear_flag(g_banner, LV_OBJ_FLAG_SCROLLABLE);
   g_bannerLbl = mk_label(g_banner, "", FONT_M, C_WHITE);
   lv_obj_center(g_bannerLbl);
+  lv_obj_add_flag(g_banner, LV_OBJ_FLAG_CLICKABLE);       // with no Wi-Fi, tapping it opens the Wi-Fi setup
+  lv_obj_add_event_cb(g_banner, banner_cb, LV_EVENT_CLICKED, NULL);
 
   flush_build();     // under the alert pop-ups, so an error still shows on top
   alerts_build();

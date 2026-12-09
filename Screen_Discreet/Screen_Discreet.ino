@@ -4,8 +4,8 @@
 //
 //  This replaces Screen_V1_4.ino. Everything else in the folder (rgb_lcd_port,
 //  gt911, touch, i2c, io_extension, esp_lv_adapter_arduino) stays as it is.
-//  First copy screen_discreet_wifi_secrets_example.h to screen_discreet_wifi_secrets.h
-//  and put in your Wi-Fi name and password. Other settings: screen_discreet_config.h.
+//  The Wi-Fi is chosen on the touchscreen at first start (no Wi-Fi details in the code).
+//  Other settings: screen_discreet_config.h.
 // ============================================================================
 #include <Arduino.h>
 #include <esp_log.h>
@@ -92,9 +92,17 @@ void setup() {
 }
 
 void loop() {
-  if (!otaStarted && WiFi.status() == WL_CONNECTED) {   // start once Wi-Fi is up
-    ota_begin();
-    otaStarted = true;
+  // Updates over Wi-Fi: (re)started whenever the screen joins a network, because the
+  // listener stops answering after the Wi-Fi changes (your Wi-Fi <-> the machine's own).
+  static IPAddress otaIp;
+  if (WiFi.status() == WL_CONNECTED) {
+    const IPAddress ip = WiFi.localIP();
+    if (!otaStarted || ip != otaIp) {
+      if (otaStarted) ArduinoOTA.end();
+      ota_begin();
+      otaStarted = true;
+      otaIp = ip;
+    }
   }
   if (otaStarted) ArduinoOTA.handle();
   delay(5);

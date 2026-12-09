@@ -26,13 +26,20 @@ This project is separate from the machine firmware (`../Discreet_V2.0/`, its own
 - Never copy files between the two projects, and never share libraries.
 - The screen talks to the machine only through the machine's standard `/api/...` addresses
   (since 2026-12-02): `/api/status`, `/api/alerts`, `/api/adjust`, `/api/command` and
-  `/api/config` (see `screen_discreet_net.h`). It never sends or receives the Wi-Fi details.
+  `/api/config` (see `screen_discreet_net.h`), and since V1.3.1 `/api/wifi`: MACHINE WI-FI
+  (Defaults > WI-FI) sends the machine new Wi-Fi details (Skorch's decision, 2026-12-09). It
+  never reads the machine's Wi-Fi details back.
 
 ## Secrets
 
-Wi-Fi details are in `screen_discreet_wifi_secrets.h`, which `.gitignore` keeps off GitHub.
-Never put a real name or password in any other file. `screen_discreet_wifi_secrets_example.h`
-holds placeholders. If that file is ever renamed, update `.gitignore` first.
+Since V1.2.0 there are no Wi-Fi details in the code: they are chosen on the touchscreen (the
+Wi-Fi setup screen, the "Wi-Fi setup" section of `screen_discreet_ui.cpp`; it opens by itself
+when none are saved, and from Defaults > WI-FI, the No Wi-Fi banner and pop-up) and kept in
+Preferences ("discreet": wifiSsid, wifiPass), saved only once they have joined. A screen
+updated from an older version reuses the network the Wi-Fi chip remembers. So the firmware
+file can be published (full flash image on the GitHub Release). Still check any .bin for a
+real Wi-Fi name or password before publishing it. `.gitignore` still lists the old
+`screen_discreet_wifi_secrets.h`, in case an old copy is lying around: it is no longer used.
 
 ## Alerts
 
@@ -63,3 +70,25 @@ always uses 400 g. The Brew page has PROFILES at the top and TARE and FLUSH at t
 
 Skorch will check the screen against
 `docs/machine_test_checklist.html` in the machine repo (sections P and S).
+
+## The machine's own Wi-Fi (V1.3.0, needs machine V2.2.0)
+
+With no Wi-Fi, or when it can't join yours, the machine runs its own network "Discreet Coffee"
+(password "discreetcoffee"; `OWN_WIFI_NAME` in `screen_discreet_config.h`, must match the
+machine's `config.h`). The screen tries your saved Wi-Fi first, then that network; and if it
+is on your Wi-Fi but the machine hasn't been found there for 15 s, it tries the machine's
+network (at most once a minute). On it, the machine is the gateway (192.168.4.1) and the top
+bar says "Online - direct". From the machine's `/api/status` "wifi": an amber pop-up with OK
+while the machine is on its own network, and "Your Wi-Fi is back" with STAY / SWITCH BACK
+(commands `wifiStayOwn` / `wifiUseHome`; SWITCH BACK needs the screen to know your Wi-Fi, else
+it opens Wi-Fi setup first). Wi-Fi setup no longer opens by itself unless neither network is
+found for 30 s, and "Discreet Coffee" in its list can't be saved as your Wi-Fi. Updates over
+Wi-Fi restart whenever the screen's network changes. Tested by Skorch 2026-12-09: all worked.
+
+V1.3.1 (needs machine V2.2.1): the top bar says "Discreet AP" on the machine's network. The
+Wi-Fi setup screen has MACHINE WI-FI: the same list, but the details go to the machine
+(`net_machine_wifi`, POST `/api/wifi`), which saves and joins them at once while keeping
+"Discreet Coffee" on. The screen follows `wifi.tryId` / `wifi.tryState` in `/api/status`: joined,
+it saves the same network for itself and moves to it (the machine closes its own network 15 s
+later); failed, nothing changes. Until then the screen also tries that network if the
+machine's disappears. Not tested yet.

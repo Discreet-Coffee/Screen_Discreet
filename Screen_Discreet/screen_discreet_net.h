@@ -34,6 +34,16 @@ struct MachineData {
   int      profileStep = 0, profileSteps = 0;
   float    profileTargetBar = 0;
   char     machineVersion[16] = "";  // the machine firmware version ("V2.1.1"; "" = an older machine)
+  // the machine's Wi-Fi (V2.2.0): 0 your Wi-Fi, 1 its own network "Discreet Coffee", -1 unknown
+  // (an older machine). ownReason: "notSet", "cantJoin" or "dropped". homeBack: your Wi-Fi is
+  // back, so ask whether to switch (commands wifiUseHome, wifiStayOwn)
+  int      wifiMode = -1;
+  char     wifiReason[12] = "";
+  bool     wifiHomeBack = false;
+  // new Wi-Fi details sent with net_machine_wifi (machine V2.2.1): which try, and
+  // 0 none, 1 trying, 2 joined, 3 failed
+  uint32_t wifiTryId = 0;
+  int      wifiTryState = 0;
   // the machine's memory, in bytes ("lowest" and "spare" are the worst since it started;
   // -1 = not reported, or that job is not running)
   int32_t  memFree = -1, memLowest = -1, stackLoop = -1, stackScale = -1, stackLoadCell = -1;
@@ -116,8 +126,31 @@ void net_select_profile(const char* name);           // POST /api/profiles/selec
 int  net_profile_status(char* message, size_t n);    // the last save/delete/select: PROF_..., and the machine's reason
 void net_clear_profile_status();
 
-enum { NET_ONLINE = 0, NET_WIFI_DOWN = 1, NET_NO_MACHINE = 2 };
+enum { NET_ONLINE = 0, NET_WIFI_DOWN = 1, NET_NO_MACHINE = 2, NET_NO_WIFI_SET = 3 };
 int net_link_state();                               // why we're offline
+
+// ---- Wi-Fi setup (on the touchscreen) ----
+// The Wi-Fi name and password are typed in on the screen and kept in its own memory
+// (Preferences "discreet": wifiSsid, wifiPass), so the firmware file holds no Wi-Fi details.
+#define WIFI_SCAN_MAX 20
+struct WifiNetwork { char ssid[33]; int rssi; bool open; };
+bool net_wifi_saved(char* ssid, size_t n);          // the saved network name; false if none yet
+void net_wifi_setup_mode(bool on);                  // setup screen open: stop retrying the old network
+void net_wifi_scan();                               // look for networks (takes a few seconds)
+int  net_wifi_scan_results(WifiNetwork* out, int max);   // -1 while looking, else how many (strongest first)
+void net_wifi_set(const char* ssid, const char* pass);   // connect to it (saved once it joins)
+void net_wifi_cancel();                             // the new details did not join: go back to the old ones
+bool net_wifi_connected();                          // joined the network chosen last
+bool net_on_own();
+// ---- the machine's Wi-Fi, set from the screen (machine V2.2.1, POST /api/wifi) ----
+// Sends the details; the machine saves them and joins at once. They are also kept as the
+// screen's "next" network: tried if the machine's network disappears, and made the screen's
+// own with net_wifi_use_next() once the machine has joined (both end up on it).
+enum { MW_IDLE = 0, MW_SENDING = 1, MW_SENT = 2, MW_FAILED = 3 };
+void net_machine_wifi(const char* ssid, const char* pass);
+int  net_machine_wifi_status(uint32_t* tryId, char* message, size_t n);   // MW_..., and the machine's reason
+void net_wifi_use_next();                           // the machine joined: the screen moves to it too
+void net_wifi_next_clear();                         // it didn't: forget it                                  // on the machine's own network ("Discreet Coffee")
 
 void net_start();                                   // call once from setup()
 void net_pause(bool p);                             // stop polling (used during firmware updates)

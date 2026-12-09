@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
+#include <esp_wifi.h>
 #include <ArduinoJson.h>
 #include <math.h>
 #include <string.h>
@@ -121,6 +123,15 @@ static bool pollValues() {
   if (d.profileName[0]) d.targetweight = prof["stopAtWeightG"] | 0.0f;   // a profile's own stop weight
   strncpy(d.machineVersion, doc["firmware"] | "", sizeof(d.machineVersion) - 1);
   d.machineVersion[sizeof(d.machineVersion) - 1] = 0;
+  JsonObject wifi    = doc["wifi"];
+  const char* wm     = wifi["mode"] | "";
+  d.wifiMode         = strcmp(wm, "own") == 0 ? 1 : wm[0] ? 0 : -1;
+  strncpy(d.wifiReason, wifi["ownReason"] | "", sizeof(d.wifiReason) - 1);
+  d.wifiReason[sizeof(d.wifiReason) - 1] = 0;
+  d.wifiHomeBack     = wifi["homeBack"] | false;
+  d.wifiTryId        = wifi["tryId"] | 0;
+  const char* ts     = wifi["tryState"] | "";
+  d.wifiTryState     = strcmp(ts, "trying") == 0 ? 1 : strcmp(ts, "joined") == 0 ? 2 : strcmp(ts, "failed") == 0 ? 3 : 0;
   JsonObject mem     = doc["memory"];
   d.memFree          = mem["freeBytes"] | -1;
   d.memLowest        = mem["lowestFreeBytes"] | -1;
@@ -497,26 +508,189 @@ static void processCalibration() {
 }
 
 // ----------------------------------------------------------- connection ----
-static void wifiEnsure() {
-  if (WiFi.status() == WL_CONNECTED) return;
-  g_haveIp = false;
+// ---- Wi-Fi details (typed in on the screen, kept in its own memory) ----
+static char          g_ssid[33] = "", g_pass[65] = "";
+static bool          g_wifiLoaded = false;
+static volatile bool g_wifiChanged = false;     // new details: drop the old network and join the new one
+static volatile bool g_setupMode = false;       // setup screen open: don't keep retrying
+static volatile bool g_scanRequested = false;
+static bool          g_wifiPending = false;     // new details not yet saved: saved once they join
+static char          g_oldSsid[33] = "", g_oldPass[65] = "";
+static volatile int  g_scanCount = 0;           // -1 while looking
+static WifiNetwork   g_scan[WIFI_SCAN_MAX];
+
+// Called from the network task only. Reads the saved details once. A screen updated
+// from an older version (Wi-Fi built in) still has its network in the Wi-Fi chip's own
+// memory, so that is used, and saved, if nothing is saved yet.
+static void wifiLoad() {
+  if (g_wifiLoaded) return;
+  g_wifiLoaded = true;
+  Preferences p;
+  if (p.begin("discreet", true)) {
+    String s = p.getString("wifiSsid", ""), w = p.getString("wifiPass", "");
+    p.end();
+    lock();
+    snprintf(g_ssid, sizeof(g_ssid), "%s", s.c_str());
+    snprintf(g_pass, sizeof(g_pass), "%s", w.c_str());
+    unlock();
+  }
+  if (g_ssid[0]) return;
+  WiFi.mode(WIFI_STA);
+  wifi_config_t c;
+  if (esp_wifi_get_config(WIFI_IF_STA, &c) == ESP_OK && c.sta.ssid[0]) {
+    char s[33], w[65];
+    memcpy(s, c.sta.ssid, 32);     s[32] = 0;
+    memcpy(w, c.sta.password, 64); w[64] = 0;
+    net_wifi_set(s, w);
+    g_wifiChanged = false;                      // nothing to drop: not joined yet
+  }
+}
+
+static void wifiScan() {
+  if (WiFi.status() != WL_CONNECTED) WiFi.disconnect(false, false);   // stop a join in progress, or the scan fails
+  WiFi.mode(WIFI_STA);
+  int n = WiFi.scanNetworks(false, false);
+  WifiNetwork found[WIFI_SCAN_MAX];
+  int k = 0;
+  for (int i = 0; i < n; i++) {
+    String s = WiFi.SSID(i);
+    if (s.length() == 0 || s.length() > 32) continue;   // hidden networks
+    int rssi = WiFi.RSSI(i);
+    int j = 0;
+    while (j < k && strcmp(found[j].ssid, s.c_str()) != 0) j++;
+    if (j < k) { if (rssi > found[j].rssi) found[j].rssi = rssi; continue; }   // same name, several routers
+    if (k == WIFI_SCAN_MAX) continue;
+    snprintf(found[k].ssid, sizeof(found[k].ssid), "%s", s.c_str());
+    found[k].rssi = rssi;
+    found[k].open = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+    k++;
+  }
+  WiFi.scanDelete();
+  for (int a = 1; a < k; a++)                   // strongest first
+    for (int b = a; b > 0 && found[b].rssi > found[b - 1].rssi; b--) { WifiNetwork t = found[b]; found[b] = found[b - 1]; found[b - 1] = t; }
+  lock();
+  memcpy(g_scan, found, sizeof(found));
+  g_scanCount = k;
+  unlock();
+}
+
+// The new details have joined: keep them.
+static void wifiSaveIfNew() {
+  char s[33], w[65];
+  String joined = WiFi.SSID();
+  lock();
+  bool pending = g_wifiPending && !g_wifiChanged && joined == String(g_ssid);   // on the new network, not still the old one
+  if (pending) g_wifiPending = false;
+  memcpy(s, g_ssid, sizeof(s));
+  memcpy(w, g_pass, sizeof(w));
+  unlock();
+  if (!pending) return;
+  Preferences p;
+  if (p.begin("discreet", false)) { p.putString("wifiSsid", s); p.putString("wifiPass", w); p.end(); }
+}
+
+static volatile bool g_onOwn = false;           // joined the machine's own network, not yours
+static char          g_nextSsid[33] = "", g_nextPass[65] = "";   // sent to the machine, not the screen's yet
+static volatile bool g_mwRequested = false;
+static volatile int  g_mwState = MW_IDLE;
+static uint32_t      g_mwTryId = 0;
+static char          g_mwMessage[96] = "";
+
+static bool joinWait(const char* ssid, const char* pass) {
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);                         // lower latency
   WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.begin(ssid, pass);
   uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 10000) {
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 10000 && !g_wifiChanged && !g_scanRequested) {
     vTaskDelay(pdMS_TO_TICKS(200));
+  }
+  return WiFi.status() == WL_CONNECTED;
+}
+
+static void wifiEnsure() {
+  if (g_wifiChanged) {
+    g_wifiChanged = false;
+    WiFi.disconnect(false, false);
+    g_haveIp = false;
+    g_onOwn = false;
+  }
+  if (WiFi.status() == WL_CONNECTED) { if (!g_onOwn) wifiSaveIfNew(); return; }
+  g_haveIp = false;
+  g_onOwn = false;
+  char s[33], w[65];
+  bool pending;
+  lock();
+  memcpy(s, g_ssid, sizeof(s));
+  memcpy(w, g_pass, sizeof(w));
+  pending = g_wifiPending;
+  unlock();
+  // your Wi-Fi first; then the machine's own network (not while new details are being tried)
+  if (s[0] && joinWait(s, w)) return;
+  char ns[33], nw[65];                          // the network just sent to the machine
+  lock(); memcpy(ns, g_nextSsid, sizeof(ns)); memcpy(nw, g_nextPass, sizeof(nw)); unlock();
+  if (ns[0] && strcmp(ns, s) != 0 && joinWait(ns, nw)) return;
+  if (pending || g_wifiChanged || g_scanRequested) return;
+  if (joinWait(OWN_WIFI_NAME, OWN_WIFI_PASSWORD)) { g_onOwn = true; Serial.println("[net] on the machine's own network"); }
+}
+
+// On your Wi-Fi, but the machine has not been found there for a while: it may be on its
+// own network (it couldn't join your Wi-Fi), so try that now and then.
+static uint32_t g_noMachineSince = 0, g_lastOwnTry = 0;
+static void tryOwnIfMachineMissing() {
+  if (g_onOwn || g_setupMode || g_noMachineSince == 0) return;
+  const uint32_t now = millis();
+  if (now - g_noMachineSince < OWN_WIFI_TRY_AFTER_MS) return;
+  if (g_lastOwnTry != 0 && now - g_lastOwnTry < OWN_WIFI_RETRY_MS) return;
+  g_lastOwnTry = now;
+  if (joinWait(OWN_WIFI_NAME, OWN_WIFI_PASSWORD)) {
+    g_onOwn = true;
+    g_haveIp = false;
+    g_noMachineSince = 0;
+    Serial.println("[net] machine not on your Wi-Fi: joined its own network");
+  } else {
+    WiFi.disconnect(false, false);              // back to your Wi-Fi on the next pass
   }
 }
 
 static void resolveMachine() {
   IPAddress ip;
-  // Same lookup your working sketch relied on (discreet.local), done once and cached
-  bool ok = (WiFi.hostByName(MACHINE_HOST, ip) == 1);
-  if (!ok && strlen(MACHINE_FALLBACK_IP) > 0) ok = ip.fromString(MACHINE_FALLBACK_IP);
+  bool ok;
+  if (g_onOwn) {                                // its own network: the machine is the gateway (192.168.4.1)
+    ip = WiFi.gatewayIP();
+    ok = ip != IPAddress(0, 0, 0, 0);
+  } else {
+    // Same lookup your working sketch relied on (discreet.local), done once and cached
+    ok = (WiFi.hostByName(MACHINE_HOST, ip) == 1);
+    if (!ok && strlen(MACHINE_FALLBACK_IP) > 0) ok = ip.fromString(MACHINE_FALLBACK_IP);
+  }
   g_ip = ip;
   g_haveIp = ok;
+}
+
+// POST /api/wifi with the details from net_machine_wifi.
+static void processMachineWifi() {
+  if (!g_mwRequested) return;
+  g_mwRequested = false;
+  DynamicJsonDocument doc(256);
+  lock(); doc["ssid"] = g_nextSsid; doc["password"] = g_nextPass; unlock();
+  String json, body;
+  serializeJson(doc, json);
+  const int code = httpRequest("POST", "/api/wifi", &json, &body);
+  DynamicJsonDocument r(256);
+  const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+  lock();
+  if (code == 200 && parsed) {
+    g_mwTryId = r["tryId"] | 0;
+    g_mwState = MW_SENT;
+  } else {
+    const char* why = parsed ? (r["error"] | "") : "";
+    if (code == 404) why = "the machine's firmware is too old (it needs V2.2.1 or later)";
+    if (!why[0]) why = code < 0 ? "the machine did not answer" : "the machine said no";
+    snprintf(g_mwMessage, sizeof(g_mwMessage), "%s", why);
+    g_mwState = MW_FAILED;
+  }
+  unlock();
 }
 
 static void processCommands() {
@@ -539,9 +713,19 @@ static void netTask(void*) {
   int fails = 0;
   for (;;) {
     if (g_paused) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
-    wifiEnsure();
+    wifiLoad();
+    if (g_scanRequested) { g_scanRequested = false; wifiScan(); }
+    bool haveSsid;
+    lock(); haveSsid = g_ssid[0] != 0; unlock();
+    if (g_setupMode && !g_wifiChanged && WiFi.status() != WL_CONNECTED) {
+      g_link = haveSsid ? NET_WIFI_DOWN : NET_NO_WIFI_SET;
+      setOffline();
+      vTaskDelay(pdMS_TO_TICKS(100));
+      continue;
+    }
+    wifiEnsure();                               // your Wi-Fi, else the machine's own network
     if (WiFi.status() != WL_CONNECTED) {
-      g_link = NET_WIFI_DOWN;
+      g_link = haveSsid ? NET_WIFI_DOWN : NET_NO_WIFI_SET;
       setOffline();
       vTaskDelay(pdMS_TO_TICKS(1000));
       continue;
@@ -550,13 +734,16 @@ static void netTask(void*) {
       resolveMachine();
       if (!g_haveIp) {
         g_link = NET_NO_MACHINE;
+        if (g_noMachineSince == 0) g_noMachineSince = millis();
         setOffline();
+        tryOwnIfMachineMissing();
         vTaskDelay(pdMS_TO_TICKS(2000));
         continue;
       }
     }
 
     processCommands();
+    processMachineWifi();
     processProfiles();
     processCalibration();
 
@@ -569,12 +756,15 @@ static void netTask(void*) {
       if (pollValues()) {
         fails = 0;
         g_link = NET_ONLINE;
+        g_noMachineSince = 0;
       } else {
         fails++;
         if (fails >= OFFLINE_AFTER_FAILS) {
           g_link = NET_NO_MACHINE;
+          if (g_noMachineSince == 0) g_noMachineSince = millis();
           setOffline();
           if (fails % 8 == 0) g_haveIp = false;  // try to find the machine again
+          tryOwnIfMachineMissing();
         }
       }
     }
@@ -588,6 +778,93 @@ static void netTask(void*) {
 }
 
 // ----------------------------------------------------------- public API ----
+
+bool net_wifi_saved(char* ssid, size_t n) {
+  lock();
+  bool have = g_ssid[0] != 0;
+  if (ssid && n) snprintf(ssid, n, "%s", g_ssid);
+  unlock();
+  return have;
+}
+
+void net_wifi_setup_mode(bool on) { g_setupMode = on; }
+
+void net_wifi_scan() {
+  g_scanCount = -1;
+  g_scanRequested = true;
+}
+
+int net_wifi_scan_results(WifiNetwork* out, int max) {
+  lock();
+  int n = g_scanCount;
+  if (n > max) n = max;
+  for (int i = 0; i < n; i++) out[i] = g_scan[i];
+  unlock();
+  return n;
+}
+
+void net_wifi_set(const char* ssid, const char* pass) {
+  lock();
+  if (!g_wifiPending) {                         // keep the working details until the new ones join
+    memcpy(g_oldSsid, g_ssid, sizeof(g_ssid));
+    memcpy(g_oldPass, g_pass, sizeof(g_pass));
+  }
+  g_wifiPending = true;
+  snprintf(g_ssid, sizeof(g_ssid), "%s", ssid);
+  snprintf(g_pass, sizeof(g_pass), "%s", pass);
+  g_wifiChanged = true;
+  unlock();
+}
+
+void net_wifi_cancel() {
+  lock();
+  if (g_wifiPending) {
+    memcpy(g_ssid, g_oldSsid, sizeof(g_ssid));
+    memcpy(g_pass, g_oldPass, sizeof(g_pass));
+    g_wifiPending = false;
+    g_wifiChanged = true;
+  }
+  unlock();
+}
+
+void net_machine_wifi(const char* ssid, const char* pass) {
+  lock();
+  snprintf(g_nextSsid, sizeof(g_nextSsid), "%s", ssid);
+  snprintf(g_nextPass, sizeof(g_nextPass), "%s", pass);
+  g_mwState = MW_SENDING;
+  g_mwMessage[0] = 0;
+  unlock();
+  g_mwRequested = true;
+}
+
+int net_machine_wifi_status(uint32_t* tryId, char* message, size_t n) {
+  lock();
+  const int s = g_mwState;
+  if (tryId) *tryId = g_mwTryId;
+  if (message && n) snprintf(message, n, "%s", g_mwMessage);
+  unlock();
+  return s;
+}
+
+void net_wifi_use_next() {
+  char s[33], w[65];
+  lock(); memcpy(s, g_nextSsid, sizeof(s)); memcpy(w, g_nextPass, sizeof(w)); g_nextSsid[0] = 0; g_nextPass[0] = 0; unlock();
+  if (s[0]) net_wifi_set(s, w);                 // saved once the screen has joined it
+}
+
+void net_wifi_next_clear() {
+  lock(); g_nextSsid[0] = 0; g_nextPass[0] = 0; unlock();
+}
+
+bool net_on_own() { return g_onOwn && WiFi.status() == WL_CONNECTED; }
+
+bool net_wifi_connected() {
+  if (WiFi.status() != WL_CONNECTED || g_wifiChanged) return false;
+  lock();
+  bool same = WiFi.SSID() == String(g_ssid);
+  unlock();
+  return same;
+}
 
 void net_start() {
   g_mtx  = xSemaphoreCreateMutex();
