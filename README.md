@@ -81,8 +81,12 @@ pop-ups, which need V2. Its own README has the build steps.
    [latest release](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest).
 2. Plug the screen in by USB. In **Chrome or Edge**, open
    <https://espressif.github.io/esptool-js/>, set the baud rate to 921600, click
-   **Connect** and pick the port. If it won't connect, hold the BOOT button while connecting.
-3. Set the flash address to **0x0**, choose the file, and click **Program**.
+   **Connect** and pick the port.
+   **If it says "Failed to connect":** set the baud rate to **115200**, then press and
+   **hold the BOOT button** on the screen's board, click **Connect**, pick the port, and keep
+   holding BOOT until the log shows the chip type (ESP32-S3). Then let go.
+3. Set the flash address to **0x0**, choose the file, and click **Program**. When it reaches 100%, click
+   **Disconnect** and press **RST** (or unplug and plug it back in) to start it.
 4. Start the coffee machine. With no Wi-Fi set (machine V2.2.1 or later, SD card copied as it
    is), it runs its own network **Discreet Coffee** and the screen joins it by itself: the top
    bar says **Discreet AP**.

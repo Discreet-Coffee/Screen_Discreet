@@ -93,7 +93,7 @@ it saves the same network for itself and moves to it (the machine closes its own
 later); failed, nothing changes. Until then the screen also tries that network if the
 machine's disappears. Released 2026-12-09 (v1.3.1, full flash file on the Release); MACHINE WI-FI tested by Skorch the same day: wrong password, right password, restart; all worked.
 
-V1.3.2 (2026-12-09, not flashed or tested yet): when Wi-Fi setup opened by itself (nothing saved,
+V1.3.2 (2026-12-09, flashed to Skorch's screen, not tested yet): when Wi-Fi setup opened by itself (nothing saved,
 no network for 30 s, e.g. the screen switched on before the machine), it scans again every 15 s
 and closes by itself once "Discreet Coffee" appears, so the screen joins the machine. It stays
 open once the user taps a network or MACHINE WI-FI, and is never closed when opened by hand.
