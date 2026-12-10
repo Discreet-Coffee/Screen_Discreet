@@ -62,7 +62,7 @@ machine would refuse. Errors and warnings from the machine pop up on any page.
   (the screen uses V2's `/api/...` addresses, and shows its error pop-ups)
 - The Arduino IDE with Waveshare's **ESP32 XIP board package, version 3.1.1**
   (the board appears as "Waveshare ESP32S3 XIP")
-- The screen libraries (from the Discreet Discord, `screen_libraries.zip`):
+- The screen libraries. You will need to install them manually:
   - LVGL 8.4.0, with its settings file `lv_conf.h`
   - ArduinoJson 7.4.3
   - Screen Libs (the Waveshare display, touch and I2C drivers)

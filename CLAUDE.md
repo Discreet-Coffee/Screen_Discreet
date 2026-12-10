@@ -105,3 +105,7 @@ was always busy joining "Discreet Coffee" and every scan failed. Now a failed jo
 (`stopJoining()`: auto-reconnect off, disconnect; joinWait turns it back on for the next join), and
 the scan waits for the chip and tries up to 3 times, printing "[net] Wi-Fi scan" to the serial port.
 Workaround on older versions: a phone hotspot named "Discreet Coffee", password "discreetcoffee".
+Released 2026-12-10 as v1.3.3 (Latest; the website's screen download points at it). The release's
+full flash file is the arduino-cli `.ino.merged.bin` with the trailing blank (0xFF) space cut off
+at the next 4 KB after the app (1.5 MB, not 16 MB): same bytes, and esptool-js "Erase all" wipes
+the rest. Do the same for future releases.
