@@ -21,7 +21,8 @@ struct MachineData {
   float    prepressure = 0, targetweight = 0, weightoffset = 0;
   float    Kp = 0, Ki = 0, Kd = 0, steamSetpoint = 0;
   bool     scaleOn = false;
-  int      weightSource = -1;   // -1 unknown, 0 none, 1 BLE scale, 2 load cell
+  int      weightSource = -1;   // -1 unknown, 0 none, 1 BLE scale, 2 load cell, 3 predicted weight (machine V2.3.0)
+  bool     weightOn = true;     // weighing on (the weight tile switch, machine V2.3.0; older machines: always on)
   bool     scaleHold = false;     // a shot is waiting for the scale to zero (pump off)
   bool     scaleWaiting = false;  // error E10: the pump waits for "continueShot"
   bool     weightStopOff = false; // this shot runs with no weight stop (scale ignored)

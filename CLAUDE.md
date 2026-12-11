@@ -109,3 +109,11 @@ Released 2026-12-10 as v1.3.3 (Latest; the website's screen download points at i
 full flash file is the arduino-cli `.ino.merged.bin` with the trailing blank (0xFF) space cut off
 at the next 4 KB after the app (1.5 MB, not 16 MB): same bytes, and esptool-js "Erase all" wipes
 the rest. Do the same for future releases.
+
+V1.4.0 (2026-12-11, in development on the `dev` branch, `main` stays at the released version: not flashed or tested; needs machine
+V2.3.0): predicted weight. The weight tile shows PREDICT when the machine predicts the weight with no
+scale (`/api/status` scaleSource "predict"), and has an ON/OFF switch bottom left (commands
+`weightOn` / `weightOff`, saved on the machine, ignored while the brew switch is on; WEIGHT OFF on the
+label). E10's button says CONTINUE WITH PREDICT when the machine's advice mentions predicted weight
+(once its numbers are measured), else CONTINUE WITH SHOT. App file in the workspace:
+`tools/screen_test_builds/Screen_Discreet_V1.4.0_app.bin`.

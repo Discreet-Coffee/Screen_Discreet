@@ -152,6 +152,8 @@ static lv_obj_t *g_dot, *g_lblConn, *g_banner, *g_bannerLbl;
 static lv_obj_t *g_meter;           static lv_meter_indicator_t *g_needle;
 static lv_obj_t *g_lblPress;
 static lv_obj_t *g_arcW, *g_lblWeight, *g_lblWeightSub, *g_lblSrc;
+static lv_obj_t *g_btnWeightOn;                 // the weighing on/off switch on the weight card
+static bool      g_weightOn = true, g_weightBrewOn = false;
 static lv_obj_t *g_arcT, *g_arcTMark, *g_lblTemp, *g_lblTempSub;
 static lv_obj_t *g_chart;
 static lv_chart_series_t *g_serP, *g_serW, *g_serT, *g_serTemp, *g_serTempT;
@@ -345,6 +347,13 @@ static void tare_cb(lv_event_t *e) {
   lv_label_set_text(btn_label(g_btnTare), "TARED");
   lv_timer_t *t = lv_timer_create(restore_tare_label, 900, NULL);
   lv_timer_set_repeat_count(t, 1);
+}
+
+// The weight card's switch: weighing on or off (saved on the machine). Not while the
+// brew switch is on: a shot keeps what it started with.
+static void weight_toggle_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_weightBrewOn) return;
+  net_send_command(g_weightOn ? "weightOff" : "weightOn");
 }
 
 static void brew_cb(lv_event_t *e) {
@@ -560,6 +569,8 @@ static void build_brew_page(lv_obj_t *page) {
   lv_obj_align(g_lblWeight, LV_ALIGN_TOP_MID, 0, 108);
   g_lblWeightSub = mk_label(c2, "target --", FONT_M, C_DIM);
   lv_obj_align(g_lblWeightSub, LV_ALIGN_TOP_MID, 0, 174);
+  // bottom left, in the corner the ring leaves free
+  g_btnWeightOn = mk_btn(c2, "ON", 12, 244, 64, 36, C_GREEN, C_WHITE, FONT_S, weight_toggle_cb, NULL);
 
   lv_obj_t *c3 = mk_card(page, 684, 10, 330, 292);
   lv_obj_t *t3 = mk_label(c3, "TEMPERATURE", FONT_S, C_DIM);
@@ -1207,7 +1218,20 @@ static void update_brew(const MachineData &d, bool shotActive) {
   lv_meter_set_indicator_value(g_meter, g_needle, (int32_t)(g_dispP * 10.0f));
   set_f(g_lblPress, "%.1f", d.pressure);
 
-  if (d.scaleOn) {
+  g_weightOn = d.weightOn;
+  g_weightBrewOn = d.brewOn;
+  set_text(btn_label(g_btnWeightOn), d.weightOn ? "ON" : "OFF");
+  lv_obj_set_style_bg_color(g_btnWeightOn, d.weightOn ? C_GREEN : C_BTN, 0);
+  lv_obj_set_style_text_color(btn_label(g_btnWeightOn), d.weightOn ? C_WHITE : C_DIM, 0);
+  lv_obj_set_style_opa(g_btnWeightOn, d.brewOn ? LV_OPA_40 : LV_OPA_COVER, 0);
+
+  if (!d.weightOn) {                                // switched off on the weight card
+    set_text(g_lblWeight, "--");
+    lv_arc_set_value(g_arcW, 0);
+    set_text(g_lblWeightSub, "no weight stop");
+    set_text(g_lblSrc, "WEIGHT OFF");
+    lv_obj_set_style_text_color(g_lblSrc, C_DIM, 0);
+  } else if (d.scaleOn) {
     set_f(g_lblWeight, "%.1f g", d.weight);
     float tgt = d.targetweight > 1.0f ? d.targetweight : 1.0f;
     int pm = (int)(g_dispW / tgt * 1000.0f);
@@ -1219,7 +1243,7 @@ static void update_brew(const MachineData &d, bool shotActive) {
     char b[40];
     snprintf(b, sizeof(b), "target %.0f g", (double)d.targetweight);
     set_text(g_lblWeightSub, b);
-    const char *src = (d.weightSource == 1) ? "BLE SCALE" : (d.weightSource == 2) ? "LOAD CELL" : "SCALE";
+    const char *src = (d.weightSource == 1) ? "BLE SCALE" : (d.weightSource == 2) ? "LOAD CELL" : (d.weightSource == 3) ? "PREDICT" : "SCALE";
     set_text(g_lblSrc, src);
     lv_obj_set_style_text_color(g_lblSrc, C_GREEN, 0);
   } else {
@@ -1232,7 +1256,9 @@ static void update_brew(const MachineData &d, bool shotActive) {
     lv_obj_set_style_text_color(g_lblSrc, C_DIM, 0);
   }
   // during a shot the label says what the scale is doing
-  if (d.scaleWaiting) {
+  if (!d.weightOn) {
+    // WEIGHT OFF, set above
+  } else if (d.scaleWaiting) {
     set_text(g_lblSrc, "SCALE PROBLEM");
     lv_obj_set_style_text_color(g_lblSrc, C_RED, 0);
   } else if (d.scaleHold) {
@@ -2326,7 +2352,9 @@ static void popup_show_next() {
   const bool two = p.scale || p.wifi || p.question;
   lv_obj_set_pos(g_popOk, two ? 40 : 220, 262);
   lv_obj_set_width(g_popOk, two ? 180 : 200);
-  set_text(btn_label(g_popContinue), p.question ? "SWITCH BACK" : p.wifi ? "CHANGE WI-FI" : "CONTINUE WITH SHOT");
+  // E10 once predicted weight is set up on the machine: its advice says the shot carries on with it
+  const bool predict = p.scale && strstr(p.advice, "predicted weight") != NULL;
+  set_text(btn_label(g_popContinue), p.question ? "SWITCH BACK" : p.wifi ? "CHANGE WI-FI" : predict ? "CONTINUE WITH PREDICT" : "CONTINUE WITH SHOT");
   lv_obj_set_style_bg_color(g_popContinue, (p.wifi || p.question) ? C_BLUE : C_GREEN, 0);
   if (two) lv_obj_clear_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
   else     lv_obj_add_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
@@ -2363,7 +2391,8 @@ static void popup_ok_cb(lv_event_t *e) {
   popup_show_next();
 }
 
-// E10: start the pump without the scale (no weight stop for this shot).
+// E10: start the pump without the scale (predicted weight once it is set up on the
+// machine, otherwise no weight stop for this shot).
 // No Wi-Fi: open the Wi-Fi setup screen.
 static void popup_continue_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_popN == 0) return;

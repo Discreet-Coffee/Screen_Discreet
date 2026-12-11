@@ -105,7 +105,8 @@ static bool pollValues() {
   d.scaleOn          = doc["scaleOn"] | false;
   d.steaming         = doc["steaming"] | false;
   const char* src    = doc["scaleSource"] | "";
-  d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : 0;
+  d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : strcmp(src, "predict") == 0 ? 3 : 0;
+  d.weightOn         = doc["weightOn"] | true;
   const char* shotSt = doc["shotState"] | "idle";
   const bool brewOn  = doc["brewSwitchOn"] | false;
   d.scaleHold        = brewOn && strcmp(shotSt, "hold") == 0;
