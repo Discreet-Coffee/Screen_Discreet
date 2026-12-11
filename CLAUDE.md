@@ -116,4 +116,4 @@ scale (`/api/status` scaleSource "predict"), and has an ON/OFF switch bottom lef
 `weightOn` / `weightOff`, saved on the machine, ignored while the brew switch is on; WEIGHT OFF on the
 label). E10's button says CONTINUE WITH PREDICT when the machine's advice mentions predicted weight
 (once its numbers are measured), else CONTINUE WITH SHOT. App file in the workspace:
-`tools/screen_test_builds/Screen_Discreet_V1.4.0_app.bin`.
+`tools/test_round_V2.3.0/Screen_Discreet_V1.4.0_app.bin`.
