@@ -687,8 +687,10 @@ static void resolveMachine() {
     ok = (WiFi.hostByName(MACHINE_HOST, ip) == 1);
     if (!ok && strlen(MACHINE_FALLBACK_IP) > 0) ok = ip.fromString(MACHINE_FALLBACK_IP);
   }
+  lock();                                       // net_info reads them from the display task (SC-13)
   g_ip = ip;
   g_haveIp = ok;
+  unlock();
 }
 
 // POST /api/wifi with the details from net_machine_wifi.
@@ -958,10 +960,12 @@ static void kb1(int32_t b, char* out, size_t n) {
 // two lines: the versions, addresses and signal, then the machine's memory readings
 void net_info(char* buf, size_t n) {
   String me = WiFi.localIP().toString();
-  String mc = g_haveIp ? g_ip.toString() : String("not found");
   lock();
   MachineData d = g_data;
+  const bool haveIp = g_haveIp;
+  const IPAddress ip = g_ip;
   unlock();
+  String mc = haveIp ? ip.toString() : String("not found");
   int k = snprintf(buf, n, "Screen %s (%s)   Machine %s (%s)   Wi-Fi %d dBm",
                    SCREEN_VERSION, me.c_str(), d.machineVersion[0] ? d.machineVersion : "?", mc.c_str(),
                    (int)WiFi.RSSI());
