@@ -1529,7 +1529,7 @@ static void draw_graph(ProfileGraph &g, const ProfileData &p, int sel) {
     const ProfileStep &s = p.steps[i];
     const lv_coord_t x0 = px(t), x1 = px(t + s.seconds);
     mk_plain(g.box, x0, Y, x1 - x0 > 1 ? x1 - x0 : 1, H, s.pumpOff ? C_GREY : shade[i % 4], i == sel ? LV_OPA_30 : LV_OPA_10);
-    char num[4]; snprintf(num, sizeof(num), "%d", i + 1);
+    char num[12]; snprintf(num, sizeof(num), "%d", i + 1);
     lv_obj_t *l = mk_label(g.box, num, FONT_XS, i == sel ? C_BLUE : C_DIM);
     lv_obj_set_pos(l, (x0 + x1) / 2 - 4, Y + H + 6);
     const float to = s.pumpOff ? 0 : s.pressureBar;
@@ -1822,7 +1822,7 @@ static void edit_save_cb(lv_event_t *e) {
 static void refresh_step_panel() {
   if (g_stepSel < 0 || g_stepSel >= g_edit.stepCount) return;
   const ProfileStep &s = g_edit.steps[g_stepSel];
-  char b[32];
+  char b[40];
   snprintf(b, sizeof(b), "Step %d   of %d", g_stepSel + 1, g_edit.stepCount);
   set_text(g_spTitle, b);
   set_btn_on(g_spPressure, !s.pumpOff);
@@ -2419,7 +2419,7 @@ static void message_show_next() {
   const AlertInfo m = g_msgQ[0];
   for (int j = 0; j < g_msgN - 1; j++) g_msgQ[j] = g_msgQ[j + 1];
   g_msgN--;
-  char b[300];
+  char b[320];                                   // code + title + advice always fit
   if (m.kind == ALERT_HEADS_UP) snprintf(b, sizeof(b), "%s  %s. %s", m.code, m.title, m.advice);
   else                          snprintf(b, sizeof(b), "%s", m.title);
   set_text(g_msgLbl, b);
