@@ -221,6 +221,33 @@ static void set_text(lv_obj_t *l, const char *s) {
   if (strcmp(lv_label_get_text(l), s) != 0) lv_label_set_text(l, s);
 }
 
+// The pages are updated 20 times a second. LVGL redraws an object whenever one of its
+// colours is set, even to the colour it already has, and whenever a shown object is shown
+// again. These change a colour, an opacity or "shown" only when it differs from what the
+// code last set on that object (LVGL keeps that value), so the screen looks exactly the same
+// but only what changed is redrawn.
+static bool has_color(lv_obj_t *o, lv_style_prop_t prop, lv_style_selector_t sel, lv_color_t c) {
+  lv_style_value_t v;
+  return lv_obj_get_local_style_prop(o, prop, &v, sel) == LV_STYLE_RES_FOUND && v.color.full == c.full;
+}
+static void set_bg(lv_obj_t *o, lv_color_t c) {
+  if (!has_color(o, LV_STYLE_BG_COLOR, 0, c)) lv_obj_set_style_bg_color(o, c, 0);
+}
+static void set_fg(lv_obj_t *o, lv_color_t c) {                 // text colour
+  if (!has_color(o, LV_STYLE_TEXT_COLOR, 0, c)) lv_obj_set_style_text_color(o, c, 0);
+}
+static void set_ring(lv_obj_t *arc, lv_color_t c) {             // a ring's coloured part
+  if (!has_color(arc, LV_STYLE_ARC_COLOR, LV_PART_INDICATOR, c)) lv_obj_set_style_arc_color(arc, c, LV_PART_INDICATOR);
+}
+static void set_opa(lv_obj_t *o, lv_opa_t a) {
+  lv_style_value_t v;
+  if (lv_obj_get_local_style_prop(o, LV_STYLE_OPA, &v, 0) != LV_STYLE_RES_FOUND || v.num != a) lv_obj_set_style_opa(o, a, 0);
+}
+static void set_shown(lv_obj_t *o, bool on) {
+  if (!on) lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);              // hiding a hidden object already does nothing
+  else if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void set_f(lv_obj_t *l, const char *fmt, float v) {
   char b[32];
   snprintf(b, sizeof(b), fmt, (double)v);
@@ -371,8 +398,7 @@ static bool      g_flushWanted = false;
 
 static void flush_show(bool on) {
   if (!g_flushOv) return;
-  if (on) lv_obj_clear_flag(g_flushOv, LV_OBJ_FLAG_HIDDEN);
-  else    lv_obj_add_flag(g_flushOv, LV_OBJ_FLAG_HIDDEN);
+  set_shown(g_flushOv, on);
 }
 
 static void flush_cb(lv_event_t *e) {
@@ -1067,20 +1093,20 @@ static void calib_tick() {
   char m[96];
   const int st = net_calibration_status(m, sizeof(m));
   if (st == CAL_RUNNING && lv_tick_elaps(g_calTappedAt) > 15000) {   // the machine is out of reach
-    lv_obj_set_style_text_color(g_calStatus, C_RED, 0);
+    set_fg(g_calStatus, C_RED);
     set_text(g_calStatus, "Not calibrated: no answer from the machine. Try again.");
     g_calWatching = false;
   } else if (st == CAL_RUNNING) {
-    lv_obj_set_style_text_color(g_calStatus, C_TEXT, 0);
+    set_fg(g_calStatus, C_TEXT);
     set_text(g_calStatus, "Calibrating... keep the scale still");
   } else if (st == CAL_DONE) {
-    lv_obj_set_style_text_color(g_calStatus, C_GREEN, 0);
+    set_fg(g_calStatus, C_GREEN);
     set_text(g_calStatus, "Done. The scale is calibrated and the result is saved.");
     g_calWatching = false;
   } else if (st == CAL_FAILED) {
     char b[128];
     snprintf(b, sizeof(b), "Not calibrated: %s", m);
-    lv_obj_set_style_text_color(g_calStatus, C_RED, 0);
+    set_fg(g_calStatus, C_RED);
     set_text(g_calStatus, b);
     g_calWatching = false;
   }
@@ -1195,8 +1221,8 @@ static void push_chart(const MachineData &d, bool shot) {
 // saves the settings, and the machine drops back to brew mode on every save).
 static void set_prof_btn(lv_obj_t *b, bool steaming) {
   if (!b) return;
-  lv_obj_set_style_bg_color(b, steaming ? C_BTN : C_BLUE, 0);
-  lv_obj_set_style_text_color(btn_label(b), steaming ? C_DIM : C_WHITE, 0);
+  set_bg(b, steaming ? C_BTN : C_BLUE);
+  set_fg(btn_label(b), steaming ? C_DIM : C_WHITE);
   if (steaming) lv_obj_clear_flag(b, LV_OBJ_FLAG_CLICKABLE);
   else          lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
 }
@@ -1204,10 +1230,10 @@ static void set_prof_btn(lv_obj_t *b, bool steaming) {
 // The mode buttons on the Brew and Controls pages: BREW green or STEAM red, whichever the
 // machine is in, and PROFILES (above).
 static void set_mode_btns(lv_obj_t *brew, lv_obj_t *steam, lv_obj_t *prof, bool steaming) {
-  lv_obj_set_style_bg_color(brew, steaming ? C_BTN : C_GREEN, 0);
-  lv_obj_set_style_text_color(btn_label(brew), steaming ? C_TEXT : C_WHITE, 0);
-  lv_obj_set_style_bg_color(steam, steaming ? C_RED : C_BTN, 0);
-  lv_obj_set_style_text_color(btn_label(steam), steaming ? C_WHITE : C_TEXT, 0);
+  set_bg(brew, steaming ? C_BTN : C_GREEN);
+  set_fg(btn_label(brew), steaming ? C_TEXT : C_WHITE);
+  set_bg(steam, steaming ? C_RED : C_BTN);
+  set_fg(btn_label(steam), steaming ? C_WHITE : C_TEXT);
   set_prof_btn(prof, steaming);
 }
 
@@ -1216,22 +1242,24 @@ static void update_brew(const MachineData &d, bool shotActive) {
   g_dispT += (d.temp - g_dispT) * 0.25f;
   g_dispW += (d.weight - g_dispW) * 0.35f;
 
-  lv_meter_set_indicator_value(g_meter, g_needle, (int32_t)(g_dispP * 10.0f));
+  const int32_t needle = (int32_t)(g_dispP * 10.0f);
+  if (g_needle->start_value != needle || g_needle->end_value != needle)   // (setting it redraws it)
+    lv_meter_set_indicator_value(g_meter, g_needle, needle);
   set_f(g_lblPress, "%.1f", d.pressure);
 
   g_weightOn = d.weightOn;
   g_weightBrewOn = d.brewOn;
   set_text(btn_label(g_btnWeightOn), d.weightOn ? "ON" : "OFF");
-  lv_obj_set_style_bg_color(g_btnWeightOn, d.weightOn ? C_GREEN : C_BTN, 0);
-  lv_obj_set_style_text_color(btn_label(g_btnWeightOn), d.weightOn ? C_WHITE : C_DIM, 0);
-  lv_obj_set_style_opa(g_btnWeightOn, d.brewOn ? LV_OPA_40 : LV_OPA_COVER, 0);
+  set_bg(g_btnWeightOn, d.weightOn ? C_GREEN : C_BTN);
+  set_fg(btn_label(g_btnWeightOn), d.weightOn ? C_WHITE : C_DIM);
+  set_opa(g_btnWeightOn, d.brewOn ? LV_OPA_40 : LV_OPA_COVER);
 
   if (!d.weightOn) {                                // switched off on the weight card
     set_text(g_lblWeight, "--");
     lv_arc_set_value(g_arcW, 0);
     set_text(g_lblWeightSub, "no weight stop");
     set_text(g_lblSrc, "WEIGHT OFF");
-    lv_obj_set_style_text_color(g_lblSrc, C_DIM, 0);
+    set_fg(g_lblSrc, C_DIM);
   } else if (d.scaleOn) {
     set_f(g_lblWeight, "%.1f g", d.weight);
     float tgt = d.targetweight > 1.0f ? d.targetweight : 1.0f;
@@ -1240,13 +1268,13 @@ static void update_brew(const MachineData &d, bool shotActive) {
     if (pm > 1000) pm = 1000;
     lv_arc_set_value(g_arcW, pm);
     bool done = (d.weight >= d.targetweight - d.weightoffset) && d.targetweight > 0;
-    lv_obj_set_style_arc_color(g_arcW, done ? C_GREEN : C_BLUE, LV_PART_INDICATOR);
+    set_ring(g_arcW, done ? C_GREEN : C_BLUE);
     char b[40];
     snprintf(b, sizeof(b), "target %.0f g", (double)d.targetweight);
     set_text(g_lblWeightSub, b);
     const char *src = (d.weightSource == 1) ? "BLE SCALE" : (d.weightSource == 2) ? "LOAD CELL" : (d.weightSource == 3) ? "PREDICT" : "SCALE";
     set_text(g_lblSrc, src);
-    lv_obj_set_style_text_color(g_lblSrc, C_GREEN, 0);
+    set_fg(g_lblSrc, C_GREEN);
   } else {
     set_text(g_lblWeight, "--");
     lv_arc_set_value(g_arcW, 0);
@@ -1254,20 +1282,20 @@ static void update_brew(const MachineData &d, bool shotActive) {
     snprintf(b, sizeof(b), "target %.0f g", (double)d.targetweight);
     set_text(g_lblWeightSub, b);
     set_text(g_lblSrc, "DISABLED");                 // no scale fitted, or it stopped answering
-    lv_obj_set_style_text_color(g_lblSrc, C_DIM, 0);
+    set_fg(g_lblSrc, C_DIM);
   }
   // during a shot the label says what the scale is doing
   if (!d.weightOn) {
     // WEIGHT OFF, set above
   } else if (d.scaleWaiting) {
     set_text(g_lblSrc, "SCALE PROBLEM");
-    lv_obj_set_style_text_color(g_lblSrc, C_RED, 0);
+    set_fg(g_lblSrc, C_RED);
   } else if (d.scaleHold) {
     set_text(g_lblSrc, "ZEROING SCALE...");
-    lv_obj_set_style_text_color(g_lblSrc, C_AMBER, 0);
+    set_fg(g_lblSrc, C_AMBER);
   } else if (d.weightStopOff) {
     set_text(g_lblSrc, "NO WEIGHT STOP");
-    lv_obj_set_style_text_color(g_lblSrc, C_AMBER, 0);
+    set_fg(g_lblSrc, C_AMBER);
   }
 
   {
@@ -1284,7 +1312,7 @@ static void update_brew(const MachineData &d, bool shotActive) {
 
     float diff = d.temp - (float)d.setpoint;
     lv_color_t col = (fabsf(diff) <= 2.0f) ? C_GREEN : (diff < 0 ? C_BLUE : C_RED);
-    lv_obj_set_style_arc_color(g_arcT, col, LV_PART_INDICATOR);
+    set_ring(g_arcT, col);
 
     int rel = (int)(270.0f * (float)d.setpoint / 150.0f);
     if (rel < 2) rel = 2;
@@ -1296,7 +1324,7 @@ static void update_brew(const MachineData &d, bool shotActive) {
     char b[32];
     snprintf(b, sizeof(b), "%d:%02d", d.actime / 60, d.actime % 60);
     set_text(g_lblTimer, b);
-    lv_obj_set_style_text_color(g_lblTimer, shotActive ? C_BLUE : C_TEXT, 0);
+    set_fg(g_lblTimer, shotActive ? C_BLUE : C_TEXT);
     snprintf(b, sizeof(b), "Pump power %d", d.pumppower);
     set_text(g_lblPump, b);
 
@@ -1344,21 +1372,17 @@ static void update_controls(const MachineData &d) {
   // which can still nudge the profile's temperature for this session.
   const bool prof = d.profileName[0] != 0;
   for (int i = 1; i < N_CTL; i++) {
-    lv_obj_set_style_opa(g_ctlCard[i], prof ? LV_OPA_40 : LV_OPA_COVER, 0);
+    set_opa(g_ctlCard[i], prof ? LV_OPA_40 : LV_OPA_COVER);
     for (int k = 0; k < 2; k++) {
       if (prof) lv_obj_clear_flag(g_ctlBtn[i][k], LV_OBJ_FLAG_CLICKABLE);
       else      lv_obj_add_flag(g_ctlBtn[i][k], LV_OBJ_FLAG_CLICKABLE);
     }
   }
-  if (prof) {
-    set_text(g_ctlProfName, d.profileName);
-    lv_obj_clear_flag(g_ctlProfCard, LV_OBJ_FLAG_HIDDEN);
-  } else {
-    lv_obj_add_flag(g_ctlProfCard, LV_OBJ_FLAG_HIDDEN);
-  }
+  if (prof) set_text(g_ctlProfName, d.profileName);
+  set_shown(g_ctlProfCard, prof);
 
   set_text(g_lblMode, d.steaming ? "STEAM" : "BREW");
-  lv_obj_set_style_text_color(g_lblMode, d.steaming ? C_RED : C_GREEN, 0);
+  set_fg(g_lblMode, d.steaming ? C_RED : C_GREEN);
   set_mode_btns(g_btnBrew2, g_btnSteam2, g_btnProf2, d.steaming);
 }
 
@@ -2582,7 +2606,7 @@ static void ui_tick(lv_timer_t *t) {
 
   // connection indicator and banner (red strip of the machine's active errors while online)
   if (online) {
-    lv_obj_set_style_bg_color(g_dot, C_GREEN, 0);
+    set_bg(g_dot, C_GREEN);
     set_text(g_lblConn, net_on_own() ? "Discreet AP" : "Online");   // on the machine's own network (access point)
     if (g_al.activeCount > 0) {
       char b[200] = "";
@@ -2590,30 +2614,30 @@ static void ui_tick(lv_timer_t *t) {
         size_t n = strlen(b);
         snprintf(b + n, sizeof(b) - n, "%s%s %s", i ? "    |    " : "", g_al.active[i].code, g_al.active[i].title);
       }
-      lv_obj_set_style_bg_color(g_banner, C_RED, 0);
-      lv_obj_set_style_text_color(g_bannerLbl, C_WHITE, 0);
+      set_bg(g_banner, C_RED);
+      set_fg(g_bannerLbl, C_WHITE);
       set_text(g_bannerLbl, b);
-      lv_obj_clear_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
+      set_shown(g_banner, true);
     } else {
       lv_obj_add_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
     }
   } else if (link == NET_WIFI_DOWN || link == NET_NO_WIFI_SET) {
-    lv_obj_set_style_bg_color(g_dot, C_RED, 0);
+    set_bg(g_dot, C_RED);
     set_text(g_lblConn, "No Wi-Fi");
-    lv_obj_set_style_bg_color(g_banner, C_RED, 0);
-    lv_obj_set_style_text_color(g_bannerLbl, C_WHITE, 0);
+    set_bg(g_banner, C_RED);
+    set_fg(g_bannerLbl, C_WHITE);
     char b[120], ssid[33];
     if (link == NET_NO_WIFI_SET) snprintf(b, sizeof(b), "NO WI-FI SET UP  -  tap here to choose your network");
     else { net_wifi_saved(ssid, sizeof(ssid)); snprintf(b, sizeof(b), "NO WI-FI  -  joining %s ...  (tap to change)", ssid); }
     set_text(g_bannerLbl, b);
-    lv_obj_clear_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
+    set_shown(g_banner, true);
   } else {
-    lv_obj_set_style_bg_color(g_dot, C_AMBER, 0);
+    set_bg(g_dot, C_AMBER);
     set_text(g_lblConn, "No machine");
-    lv_obj_set_style_bg_color(g_banner, C_AMBER, 0);
-    lv_obj_set_style_text_color(g_bannerLbl, lv_color_hex(0x1F2933), 0);
+    set_bg(g_banner, C_AMBER);
+    set_fg(g_bannerLbl, lv_color_hex(0x1F2933));
     set_text(g_bannerLbl, "WI-FI OK  -  can't reach the coffee machine (" MACHINE_HOST ")");
-    lv_obj_clear_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
+    set_shown(g_banner, true);
   }
 
   // A shot runs while the machine says the brew switch is on, and a new one starts
