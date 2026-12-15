@@ -720,45 +720,35 @@ static void build_controls_page(lv_obj_t *page) {
   lv_obj_add_flag(g_ctlProfCard, LV_OBJ_FLAG_HIDDEN);
 }
 
-// ------------------------------------------------------ graph time setting ----
-static int load_graph_secs() {
-  int v = GRAPH_SECS_DEFAULT;
+// ------------------------------------------ the screen's own saved settings ----
+// Kept in the screen's flash (Preferences "discreet"), not on the machine: the graph time (a
+// number) and dark mode (on/off, kept as a bool). pref_get gives def when nothing is saved.
+static int pref_get(const char *key, int def, bool onOff) {
 #ifdef ARDUINO
   Preferences p;
-  if (p.begin("discreet", true)) { v = p.getInt("graphSecs", GRAPH_SECS_DEFAULT); p.end(); }
+  if (p.begin("discreet", true)) { def = onOff ? p.getBool(key, def) : p.getInt(key, def); p.end(); }
 #endif
+  return def;
+}
+
+static void pref_put(const char *key, int v, bool onOff) {
+#ifdef ARDUINO
+  Preferences p;
+  if (p.begin("discreet", false)) { if (onOff) p.putBool(key, v); else p.putInt(key, v); p.end(); }
+#else
+  (void)key; (void)v; (void)onOff;
+#endif
+}
+
+static int load_graph_secs() {
+  int v = pref_get("graphSecs", GRAPH_SECS_DEFAULT, false);
   if (v < GRAPH_SECS_MIN) v = GRAPH_SECS_MIN;
   if (v > GRAPH_SECS_MAX) v = GRAPH_SECS_MAX;
   return v;
 }
-
-static void save_graph_secs(int v) {
-#ifdef ARDUINO
-  Preferences p;
-  if (p.begin("discreet", false)) { p.putInt("graphSecs", v); p.end(); }
-#else
-  (void)v;
-#endif
-}
-
-// ------------------------------------------------------- dark mode setting ----
-static bool load_dark() {
-  bool v = UI_DARK;
-#ifdef ARDUINO
-  Preferences p;
-  if (p.begin("discreet", true)) { v = p.getBool("darkMode", UI_DARK); p.end(); }
-#endif
-  return v;
-}
-
-static void save_dark(bool v) {
-#ifdef ARDUINO
-  Preferences p;
-  if (p.begin("discreet", false)) { p.putBool("darkMode", v); p.end(); }
-#else
-  (void)v;
-#endif
-}
+static void save_graph_secs(int v) { pref_put("graphSecs", v, false); }
+static bool load_dark()            { return pref_get("darkMode", UI_DARK, true); }
+static void save_dark(bool v)      { pref_put("darkMode", v, true); }
 
 static void graph_refresh_label() {
   if (!g_graphVal) return;
