@@ -5,9 +5,14 @@
 //   GET  /api/status    the live values, every POLL_INTERVAL_MS
 //   GET  /api/alerts    errors, heads-ups and good news, once a second
 //   POST /api/adjust    {"parameter":"brewTempC","delta":1}
-//   POST /api/command   {"command":"tare"}  (steamOn, steamOff, tare, continueShot, flushOn, flushOff)
+//   POST /api/command   {"command":"tare"}  (steamOn, steamOff, tare, continueShot, flushOn,
+//                       flushOff, weightOn, weightOff, wifiUseHome, wifiStayOwn)
 //   GET  /api/config    the saved settings
 //   POST /api/config    save only the settings the screen edits (never the Wi-Fi details)
+//   GET  /api/limits    the machine's limits for those settings (read once it is found)
+//   /api/profiles, /api/profile, /api/profiles/select     pressure profiles
+//   POST /api/calibrate, GET /api/calibration            load cell calibration
+//   POST /api/wifi      new Wi-Fi details for the machine (MACHINE WI-FI)
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -140,7 +145,7 @@ int  net_wifi_scan_results(WifiNetwork* out, int max);   // -1 while looking, el
 void net_wifi_set(const char* ssid, const char* pass);   // connect to it (saved once it joins)
 void net_wifi_cancel();                             // the new details did not join: go back to the old ones
 bool net_wifi_connected();                          // joined the network chosen last
-bool net_on_own();
+bool net_on_own();                                  // on the machine's own network ("Discreet Coffee")
 // ---- the machine's Wi-Fi, set from the screen (machine V2.2.1, POST /api/wifi) ----
 // Sends the details; the machine saves them and joins at once. They are also kept as the
 // screen's "next" network: tried if the machine's network disappears, and made the screen's
@@ -149,7 +154,7 @@ enum { MW_IDLE = 0, MW_SENDING = 1, MW_SENT = 2, MW_FAILED = 3 };
 void net_machine_wifi(const char* ssid, const char* pass);
 int  net_machine_wifi_status(uint32_t* tryId, char* message, size_t n);   // MW_..., and the machine's reason
 void net_wifi_use_next();                           // the machine joined: the screen moves to it too
-void net_wifi_next_clear();                         // it didn't: forget it                                  // on the machine's own network ("Discreet Coffee")
+void net_wifi_next_clear();                         // it didn't: forget it
 
 void net_start();                                   // call once from setup()
 void net_pause(bool p);                             // stop polling (used during firmware updates)

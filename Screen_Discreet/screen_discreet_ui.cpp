@@ -3,11 +3,13 @@
 //
 //  Pages:   BREW      live shot dashboard (pressure gauge, weight, temp, chart)
 //           CONTROLS  big +/- tiles for the brew settings
-//           DEFAULTS  saved brew/steam temperature and brew weight defaults,
-//                     and the button to TUNING
+//           DEFAULTS  saved brew/steam temperature and brew weight, scale
+//                     calibration, dark mode, Wi-Fi, and the button to TUNING
 //           TUNING    PID and machine configuration (saved to the machine).
 //                     No tab of its own: opened from DEFAULTS
-//           PROFILES  empty for now
+//           PROFILES  the machine's pressure profiles: the list, a graph of the
+//                     chosen one, and Use / Edit / Copy / Delete
+//           EDITOR    one profile's settings and steps. No tab: opened from PROFILES
 //  The tabs along the top are Brew, Controls, Defaults and Profiles.
 //
 //  All colours are in the block just below if you want to restyle it.
@@ -2646,7 +2648,6 @@ static void ui_tick(lv_timer_t *t) {
 #endif
 }
 
-// ---------------------------------------------------------------- init -----
 // ------------------------------------------------------------ Wi-Fi setup ----
 // Full screen: the networks the screen can see (strongest first). Tap one, type its
 // password on the keyboard, and the screen joins it and keeps it (net_wifi_set).
@@ -3020,6 +3021,7 @@ static void wifi_tick(int link, const MachineData &d, bool online) {
   if (g_wfCloseAt && lv_tick_elaps(g_wfCloseAt) > 2500) wifi_close();
 }
 
+// ---------------------------------------------------------------- init -----
 void ui_init() {
   g_graphSecs = load_graph_secs();                // before the graph is created
   g_dark = load_dark();                           // before anything is drawn
