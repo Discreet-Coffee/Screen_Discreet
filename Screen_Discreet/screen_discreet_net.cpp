@@ -11,6 +11,9 @@
 #include "screen_discreet_version.h"
 
 #define ALERTS_POLL_MS 1000
+// A button tapped while the machine was out of reach is not sent later (SC-01, audit 2026-12-16):
+// STEAM, WEIGHT OFF, TARE or a +/- tapped at night must not reach the machine the next morning.
+#define CMD_MAX_AGE_MS 3000
 
 // ---------------------------------------------------------------- state ----
 static SemaphoreHandle_t g_mtx;
@@ -30,9 +33,10 @@ static volatile int      g_link = NET_WIFI_DOWN;
 
 enum { CMD_ADJUST = 0, CMD_COMMAND = 1 };
 struct Cmd {
-  uint8_t kind;
-  char    name[28];
-  int     delta;
+  uint8_t  kind;
+  char     name[28];
+  int      delta;
+  uint32_t queuedMs;                            // millis() when it was tapped
 };
 
 static inline void lock()   { xSemaphoreTake(g_mtx, portMAX_DELAY); }
@@ -716,6 +720,11 @@ static void processCommands() {
   Cmd c;
   bool any = false;
   while (xQueueReceive(g_cmdQ, &c, 0) == pdTRUE) {
+    const uint32_t ageMs = millis() - c.queuedMs;
+    if (ageMs > CMD_MAX_AGE_MS) {               // tapped while the machine was out of reach: drop it
+      Serial.printf("[net] not sent (tapped %lu s ago): %s\n", (unsigned long)(ageMs / 1000), c.name);
+      continue;
+    }
     DynamicJsonDocument doc(128);
     if (c.kind == CMD_ADJUST) { doc["parameter"] = c.name; doc["delta"] = c.delta; }
     else                      { doc["command"] = c.name; }
@@ -904,6 +913,7 @@ static void queueCmd(uint8_t kind, const char* name, int delta) {
   strncpy(c.name, name, sizeof(c.name) - 1);
   c.name[sizeof(c.name) - 1] = 0;
   c.delta = delta;
+  c.queuedMs = millis();
   xQueueSend(g_cmdQ, &c, 0);                    // drops if the queue is full
 }
 
