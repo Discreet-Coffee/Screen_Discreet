@@ -33,7 +33,6 @@
                                            // (the Dark mode switch on the Defaults page saves a choice)
 
 // ---- Behaviour ----
-#define STEAM_THRESHOLD_C    100           // setpoint >= this => treated as steam mode
 #define CHART_SAMPLE_MS      500           // graph takes one reading every 0.5 s (2 per second)
 #define GRAPH_SECS_DEFAULT   45            // seconds of history on the graph at first start
 #define GRAPH_SECS_MIN       15

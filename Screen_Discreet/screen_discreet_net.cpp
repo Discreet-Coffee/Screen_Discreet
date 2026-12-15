@@ -27,7 +27,6 @@ static volatile bool     g_saveRequested = false;
 static QueueHandle_t     g_cmdQ;
 static IPAddress         g_ip;
 static bool              g_haveIp = false;
-static uint32_t          g_seq = 0;
 static volatile bool     g_paused = false;
 static volatile int      g_link = NET_WIFI_DOWN;
 
@@ -102,10 +101,6 @@ static bool pollValues() {
   d.pumppower        = doc["pumpPower"] | 0;
   d.targetweight     = set["targetWeightG"] | 0.0f;
   d.weightoffset     = set["weightOffsetG"] | 0.0f;
-  d.Kp               = set["pidKp"] | 0.0f;
-  d.Ki               = set["pidKi"] | 0.0f;
-  d.Kd               = set["pidKd"] | 0.0f;
-  d.steamSetpoint    = set["steamTempC"] | 0.0f;
   d.scaleOn          = doc["scaleOn"] | false;
   d.steaming         = doc["steaming"] | false;
   const char* src    = doc["scaleSource"] | "";
@@ -146,7 +141,6 @@ static bool pollValues() {
 
   d.online = true;
   lock();
-  d.seq = ++g_seq;
   g_data = d;
   unlock();
   return true;

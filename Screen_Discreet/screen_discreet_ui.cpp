@@ -195,7 +195,6 @@ static int graph_points() { return g_graphSecs * 1000 / CHART_SAMPLE_MS; }   // 
 
 // Animated (smoothed) display values
 static float g_dispP = 0, g_dispT = 0, g_dispW = 0;
-static uint32_t g_lastSeq = 0;
 static bool g_wasShot = false;
 #if ENABLE_IDLE_DIM
 static bool     g_dimmed = false;

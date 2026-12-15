@@ -14,12 +14,10 @@
 
 struct MachineData {
   bool     online = false;      // true while polls are succeeding
-  uint32_t seq = 0;             // increments on every successful poll
   float    temp = 0, pressure = 0, weight = 0;
   int      setpoint = 0, pressuresetpoint = 0, preinftime = 0, bloomtime = 0;
   int      actime = 0, pumppower = 0;
   float    prepressure = 0, targetweight = 0, weightoffset = 0;
-  float    Kp = 0, Ki = 0, Kd = 0, steamSetpoint = 0;
   bool     scaleOn = false;
   int      weightSource = -1;   // -1 unknown, 0 none, 1 BLE scale, 2 load cell, 3 predicted weight (machine V2.3.0)
   bool     weightOn = true;     // weighing on (the weight tile switch, machine V2.3.0; older machines: always on)

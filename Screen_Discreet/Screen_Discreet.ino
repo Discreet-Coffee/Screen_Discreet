@@ -8,7 +8,6 @@
 //  Other settings: screen_discreet_config.h.
 // ============================================================================
 #include <Arduino.h>
-#include <esp_log.h>
 
 #include "esp_lv_adapter_arduino.h"
 #include "screen_discreet_net.h"
