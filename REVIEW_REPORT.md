@@ -20,7 +20,15 @@ This file is updated as the work goes, so it is current even if the session stop
 
 ## 1. TL;DR
 
-(Written at the end.)
+- The screen's code is in good shape. LVGL is used safely and every text copy is bounded.
+  19 findings, none dangerous in normal use.
+- 5 fixes: taps made while the machine was off were sent later (SC-01), error pop-ups could
+  hide behind other screens (SC-02), plus 3 small ones (SC-04, SC-07, SC-13).
+- 9 tidy-ups that behave exactly the same, including redrawing only what changed (E7).
+- Warnings 21 → 0. Flash 516 bytes less. RAM 2,000 bytes more (longer alert texts). Lines 4,501 → 4,512.
+- For you to decide (section 7): the public update password (SC-03), missing settings saved
+  as 0 (SC-10), and alerts after two quick restarts (SC-05).
+- Nothing flashed, pushed or tagged. Test on the screen first (section 10), mainly E7 and E4.
 
 ## 2. Baseline vs final metrics
 
@@ -28,28 +36,32 @@ Measured on this PC with Waveshare's esp32-XIP 3.1.1 package (the FQBN in CLAUDE
 libraries only, built into a scratch folder, with all warnings on (`-Wall -Wextra`, which does not
 change the code produced).
 
+Final: a clean build (`--clean`, about 4 minutes) of the last code commit, `2aff062`. Its
+firmware matches the last quick build except for the build date and time that the ESP32 core
+writes in.
+
 | Metric | Baseline (`pre-audit-2026-12-15`) | Final |
 | --- | --- | --- |
-| Code lines (`Screen_Discreet/`: .ino, .h, .cpp, without the logo) | 4,501 | (at the end) |
-| Logo image data (`screen_discreet_logo.c`, generated) | 286 lines | (at the end) |
-| Flash used by the program | 1,515,002 bytes (48% of 3,145,728) | (at the end) |
-| Internal RAM used by global variables | 219,868 bytes (67% of 327,680) | (at the end) |
-| Compiler warnings in the screen's own files | 21: 18 are the older ArduinoJson style of call, 2 are possible text truncations (`screen_discreet_ui.cpp` lines 1533 and 1827), 1 is an unused variable (`g_lastSeq`, line 198) | (at the end) |
-| Compiler warnings in libraries and the ESP32 core | 10 (not ours, not changed) | (at the end) |
-| Host-side tests | none exist for the screen | |
+| Code lines (`Screen_Discreet/`: .ino, .h, .cpp, without the logo) | 4,501 | 4,512 (+11: the fixes added 22, the tidy-ups removed 35, E7 added 24) |
+| Logo image data (`screen_discreet_logo.c`, generated) | 286 lines | 286 lines (not changed: E17 not applied) |
+| Flash used by the program | 1,515,002 bytes (48% of 3,145,728) | 1,514,486 bytes (48%): 516 bytes less |
+| Internal RAM used by global variables | 219,868 bytes (67% of 327,680) | 221,868 bytes (67%): 2,000 bytes more. That is the longer alert texts (SC-04, +2,024) less E1's unused fields (-24) |
+| Compiler warnings in the screen's own files | 21: 18 are the older ArduinoJson style of call, 2 are possible text truncations (`screen_discreet_ui.cpp` lines 1533 and 1827), 1 is an unused variable (`g_lastSeq`, line 198) | **0** |
+| Compiler warnings in libraries and the ESP32 core | 10 (not ours, not changed) | 10, the same ones: 1 in Screen Libs `gt911.cpp`, 9 in LVGL's examples (see E18) |
+| Host-side tests | none exist for the screen | none (no test harness or hardware tonight) |
 
-<details><summary>Baseline lines per file</summary>
+<details><summary>Lines per file</summary>
 
-| File | Lines |
-| --- | --- |
-| Screen_Discreet.ino | 109 |
-| screen_discreet_config.h | 52 |
-| screen_discreet_net.cpp | 1037 |
-| screen_discreet_net.h | 190 |
-| screen_discreet_ui.cpp | 3100 |
-| screen_discreet_ui.h | 4 |
-| screen_discreet_version.h | 9 |
-| screen_discreet_logo.c | 286 |
+| File | Baseline | Final |
+| --- | --- | --- |
+| Screen_Discreet.ino | 109 | 108 |
+| screen_discreet_config.h | 52 | 51 |
+| screen_discreet_net.cpp | 1037 | 1022 |
+| screen_discreet_net.h | 190 | 193 |
+| screen_discreet_ui.cpp | 3100 | 3125 |
+| screen_discreet_ui.h | 4 | 4 |
+| screen_discreet_version.h | 9 | 9 |
+| screen_discreet_logo.c | 286 | 286 |
 
 </details>
 
@@ -408,4 +420,6 @@ None of these was changed. Each changes how the screen behaves, so it is Skorch'
 Nothing on `dev` or `main` was changed, so the simplest way back is: `git switch dev`.
 To throw the audit away completely: `git switch dev` then `git branch -D audit/optimisation-2026-12-15`.
 To undo one change and keep the rest: on the audit branch, `git revert <commit>` (commits are listed in sections 5 and 6).
+If something on the screen is drawn wrongly after flashing this branch, revert E7 first (`git revert 2aff062`).
+If saving, profiles, calibration or MACHINE WI-FI misbehave, revert E4 first (`git revert 319956b`).
 To reset the audit branch to the start: `git reset --hard pre-audit-2026-12-15` (only on the audit branch).
