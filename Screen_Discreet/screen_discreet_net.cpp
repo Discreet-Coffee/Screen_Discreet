@@ -48,33 +48,29 @@ static void copyText(char* to, size_t size, const char* from) {
 }
 
 // ----------------------------------------------------------------- HTTP ----
-static bool httpGet(const String& path, String& body) {
-  if (!g_haveIp) return false;
+#define HTTP_SAVE_TIMEOUT_MS 4000   // replies that may wait for the machine's SD card (saves, commands)
+
+// One request to the machine. Returns the HTTP code, or -1 if its address is not known yet.
+// readTimeoutMs: how long to wait for the reply. bodyOut (if given) gets the reply: on any code
+// (an error carries the machine's reason), or with okBodyOnly only on 200 (the polls).
+static int httpRequest(const char* method, const String& path, const String* json, String* bodyOut,
+                       uint16_t readTimeoutMs = HTTP_SAVE_TIMEOUT_MS, bool okBodyOnly = false) {
+  if (!g_haveIp) return -1;
   HTTPClient http;
   http.setConnectTimeout(HTTP_TIMEOUT_MS);
-  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setTimeout(readTimeoutMs);
   http.setReuse(false);
-  String url = "http://" + g_ip.toString() + path;
-  if (!http.begin(url)) return false;
-  int code = http.GET();
-  bool ok = (code == 200);
-  if (ok) body = http.getString();
+  if (!http.begin("http://" + g_ip.toString() + path)) return -1;
+  if (json) http.addHeader("Content-Type", "application/json");
+  int code = http.sendRequest(method, json ? *json : String());
+  if (bodyOut && (okBodyOnly ? code == 200 : code > 0)) *bodyOut = http.getString();
   http.end();
-  return ok;
+  return code;
 }
 
-static bool httpPostJson(const String& path, const String& json) {
-  if (!g_haveIp) return false;
-  HTTPClient http;
-  http.setConnectTimeout(HTTP_TIMEOUT_MS);
-  http.setTimeout(4000);                       // SD write on the machine can be slow
-  http.setReuse(false);
-  String url = "http://" + g_ip.toString() + path;
-  if (!http.begin(url)) return false;
-  http.addHeader("Content-Type", "application/json");
-  int code = http.POST(json);
-  http.end();
-  return code == 200;
+// The polls: a GET with the short timeout, true (and the reply) only on 200.
+static bool httpGet(const String& path, String& body) {
+  return httpRequest("GET", path, nullptr, &body, HTTP_TIMEOUT_MS, true) == 200;
 }
 
 // -------------------------------------------------------------- polling ----
@@ -289,7 +285,7 @@ static void saveConfig() {
 
   String out;
   serializeJson(doc, out);
-  bool ok = httpPostJson("/api/config", out);
+  bool ok = httpRequest("POST", "/api/config", &out, nullptr) == 200;
   g_saveStatus = ok ? 2 : 3;
   if (ok) loadConfig();                         // refresh our copy
 }
@@ -316,21 +312,6 @@ static String urlEncode(const char* s) {
     else { char b[4]; snprintf(b, sizeof(b), "%%%02X", (unsigned char)*s); out += b; }
   }
   return out;
-}
-
-// Any request, keeping the machine's answer (for its error message). Returns the HTTP code.
-static int httpRequest(const char* method, const String& path, const String* json, String* bodyOut) {
-  if (!g_haveIp) return -1;
-  HTTPClient http;
-  http.setConnectTimeout(HTTP_TIMEOUT_MS);
-  http.setTimeout(4000);                       // a save writes to the machine's SD card
-  http.setReuse(false);
-  if (!http.begin("http://" + g_ip.toString() + path)) return -1;
-  if (json) http.addHeader("Content-Type", "application/json");
-  int code = http.sendRequest(method, json ? *json : String());
-  if (bodyOut && code > 0) *bodyOut = http.getString();
-  http.end();
-  return code;
 }
 
 static void finishOp(int code, const String& body, const char* okText) {
@@ -724,7 +705,7 @@ static void processCommands() {
     else                      { doc["command"] = c.name; }
     String json;
     serializeJson(doc, json);
-    httpPostJson(c.kind == CMD_ADJUST ? "/api/adjust" : "/api/command", json);
+    httpRequest("POST", c.kind == CMD_ADJUST ? "/api/adjust" : "/api/command", &json, nullptr);
     any = true;
   }
   if (any) pollValues();                        // show the result straight away
