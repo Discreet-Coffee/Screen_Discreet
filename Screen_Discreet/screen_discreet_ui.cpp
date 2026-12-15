@@ -1199,6 +1199,16 @@ static void set_prof_btn(lv_obj_t *b, bool steaming) {
   else          lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
 }
 
+// The mode buttons on the Brew and Controls pages: BREW green or STEAM red, whichever the
+// machine is in, and PROFILES (above).
+static void set_mode_btns(lv_obj_t *brew, lv_obj_t *steam, lv_obj_t *prof, bool steaming) {
+  lv_obj_set_style_bg_color(brew, steaming ? C_BTN : C_GREEN, 0);
+  lv_obj_set_style_text_color(btn_label(brew), steaming ? C_TEXT : C_WHITE, 0);
+  lv_obj_set_style_bg_color(steam, steaming ? C_RED : C_BTN, 0);
+  lv_obj_set_style_text_color(btn_label(steam), steaming ? C_WHITE : C_TEXT, 0);
+  set_prof_btn(prof, steaming);
+}
+
 static void update_brew(const MachineData &d, bool shotActive) {
   g_dispP += (d.pressure - g_dispP) * 0.35f;
   g_dispT += (d.temp - g_dispT) * 0.25f;
@@ -1317,11 +1327,7 @@ static void update_brew(const MachineData &d, bool shotActive) {
     }
   }
 
-  lv_obj_set_style_bg_color(g_btnBrew, d.steaming ? C_BTN : C_GREEN, 0);
-  lv_obj_set_style_text_color(btn_label(g_btnBrew), d.steaming ? C_TEXT : C_WHITE, 0);
-  lv_obj_set_style_bg_color(g_btnSteam, d.steaming ? C_RED : C_BTN, 0);
-  lv_obj_set_style_text_color(btn_label(g_btnSteam), d.steaming ? C_WHITE : C_TEXT, 0);
-  set_prof_btn(g_btnProf, d.steaming);
+  set_mode_btns(g_btnBrew, g_btnSteam, g_btnProf, d.steaming);
 }
 
 static void update_controls(const MachineData &d) {
@@ -1351,11 +1357,7 @@ static void update_controls(const MachineData &d) {
 
   set_text(g_lblMode, d.steaming ? "STEAM" : "BREW");
   lv_obj_set_style_text_color(g_lblMode, d.steaming ? C_RED : C_GREEN, 0);
-  lv_obj_set_style_bg_color(g_btnBrew2, d.steaming ? C_BTN : C_GREEN, 0);
-  lv_obj_set_style_text_color(btn_label(g_btnBrew2), d.steaming ? C_TEXT : C_WHITE, 0);
-  lv_obj_set_style_bg_color(g_btnSteam2, d.steaming ? C_RED : C_BTN, 0);
-  lv_obj_set_style_text_color(btn_label(g_btnSteam2), d.steaming ? C_WHITE : C_TEXT, 0);
-  set_prof_btn(g_btnProf2, d.steaming);
+  set_mode_btns(g_btnBrew2, g_btnSteam2, g_btnProf2, d.steaming);
 }
 
 static void update_tuning() {
