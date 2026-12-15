@@ -2319,6 +2319,7 @@ static uint32_t  g_offlineSince = 0;
 static bool      g_screenAlertQueued = false;
 static lv_obj_t *g_popBox = NULL;
 static lv_obj_t *g_popOv, *g_popCode, *g_popTitle, *g_popAdvice, *g_popNote, *g_popOk, *g_popContinue;
+static int32_t   g_popIndex = 0;        // the pop-up's place among the top layer's overlays when built
 static lv_obj_t *g_msgBox, *g_msgLbl;
 
 static bool alert_dismissed(uint32_t key) {
@@ -2358,6 +2359,11 @@ static void popup_show_next() {
   lv_obj_set_style_bg_color(g_popContinue, (p.wifi || p.question) ? C_BLUE : C_GREEN, 0);
   if (two) lv_obj_clear_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
   else     lv_obj_add_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
+  // The machine's alerts come in front of every overlay opened since (Wi-Fi setup, step panel,
+  // keyboards, templates), so an error is never hidden (SC-02). The screen's own notes keep
+  // their old place behind those: a slow join in Wi-Fi setup is not covered by "No Wi-Fi".
+  if (p.key < KEY_NO_WIFI) lv_obj_move_foreground(g_popOv);
+  else                     lv_obj_move_to_index(g_popOv, g_popIndex);
   lv_obj_clear_flag(g_popOv, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -2422,6 +2428,7 @@ static void message_show_next() {
   // at the top, just under the top bar, or under the banner if that is showing
   const bool bannerShown = !lv_obj_has_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
   lv_obj_align(g_msgBox, LV_ALIGN_TOP_MID, 0, BAR_H + (bannerShown ? 48 : 8));
+  lv_obj_move_foreground(g_msgBox);              // over any overlay opened since (SC-02)
   lv_obj_clear_flag(g_msgBox, LV_OBJ_FLAG_HIDDEN);
   g_msgShowing = true;
   g_msgShownAt = lv_tick_get();
@@ -2435,6 +2442,7 @@ static void message_queue(const AlertInfo &m) {
 
 static void alerts_build() {
   g_popOv = lv_obj_create(lv_layer_top());
+  g_popIndex = (int32_t)lv_obj_get_index(g_popOv);
   lv_obj_set_pos(g_popOv, 0, 0);
   lv_obj_set_size(g_popOv, SCR_W, SCR_H);
   lv_obj_set_style_bg_color(g_popOv, lv_color_hex(0x000000), 0);
