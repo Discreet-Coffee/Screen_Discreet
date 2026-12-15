@@ -2301,7 +2301,7 @@ static void profiles_tick() {
 #define KEY_OWN_WIFI           0xFFFFFF03u    // the machine is on its own network (amber, OK)
 #define KEY_HOME_BACK          0xFFFFFF04u    // your Wi-Fi is back: switch? (amber, STAY / SWITCH BACK)
 
-struct PopupItem { uint32_t key; char code[16]; char title[48]; char advice[224]; bool latched; bool scale; bool wifi; bool amber; bool question; };
+struct PopupItem { uint32_t key; char code[16]; char title[48]; char advice[256]; bool latched; bool scale; bool wifi; bool amber; bool question; };
 // scale: E10, with Continue; wifi: No Wi-Fi, with Change Wi-Fi; amber: the machine's Wi-Fi
 // (not an error); question: your Wi-Fi is back, STAY or SWITCH BACK
 static PopupItem g_popQ[6];

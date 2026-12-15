@@ -68,7 +68,7 @@ struct AlertInfo {
   uint8_t  number = 0;
   char     code[4] = "";        // "E3", "H1" or "" for good news
   char     title[48] = "";
-  char     advice[224] = "";
+  char     advice[256] = "";        // the machine's longest (E2) is 225 characters
   uint32_t agoS = 0;            // events: seconds since it happened
   bool     latched = false;     // active errors: stays until the machine is switched off
 };
