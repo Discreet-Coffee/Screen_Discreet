@@ -41,6 +41,12 @@ struct Cmd {
 static inline void lock()   { xSemaphoreTake(g_mtx, portMAX_DELAY); }
 static inline void unlock() { xSemaphoreGive(g_mtx); }
 
+// Copies text into a fixed-size buffer: cut to fit, always ending in 0 (no text counts as "").
+static void copyText(char* to, size_t size, const char* from) {
+  strncpy(to, from ? from : "", size - 1);
+  to[size - 1] = 0;
+}
+
 // ----------------------------------------------------------------- HTTP ----
 static bool httpGet(const String& path, String& body) {
   if (!g_haveIp) return false;
@@ -115,19 +121,16 @@ static bool pollValues() {
   d.weightStopOff    = brewOn && !d.scaleHold && d.weightSource > 0 && strcmp(doc["scaleTrust"] | "", "ignored") == 0;
 
   JsonObject prof    = doc["profile"];
-  strncpy(d.profileName, prof["name"] | "", sizeof(d.profileName) - 1);
-  d.profileName[sizeof(d.profileName) - 1] = 0;
+  copyText(d.profileName, sizeof(d.profileName), prof["name"] | "");
   d.profileStep      = prof["step"] | 0;
   d.profileSteps     = prof["steps"] | 0;
   d.profileTargetBar = prof["targetBar"] | 0.0f;
   if (d.profileName[0]) d.targetweight = prof["stopAtWeightG"] | 0.0f;   // a profile's own stop weight
-  strncpy(d.machineVersion, doc["firmware"] | "", sizeof(d.machineVersion) - 1);
-  d.machineVersion[sizeof(d.machineVersion) - 1] = 0;
+  copyText(d.machineVersion, sizeof(d.machineVersion), doc["firmware"] | "");
   JsonObject wifi    = doc["wifi"];
   const char* wm     = wifi["mode"] | "";
   d.wifiMode         = strcmp(wm, "own") == 0 ? 1 : wm[0] ? 0 : -1;
-  strncpy(d.wifiReason, wifi["ownReason"] | "", sizeof(d.wifiReason) - 1);
-  d.wifiReason[sizeof(d.wifiReason) - 1] = 0;
+  copyText(d.wifiReason, sizeof(d.wifiReason), wifi["ownReason"] | "");
   d.wifiHomeBack     = wifi["homeBack"] | false;
   d.wifiTryId        = wifi["tryId"] | 0;
   const char* ts     = wifi["tryState"] | "";
@@ -144,11 +147,6 @@ static bool pollValues() {
   g_data = d;
   unlock();
   return true;
-}
-
-static void copyText(char* to, size_t size, const char* from) {
-  strncpy(to, from ? from : "", size - 1);
-  to[size - 1] = 0;
 }
 
 static void readAlert(JsonObject o, AlertInfo& a) {
@@ -906,8 +904,7 @@ bool net_get_data(MachineData& out) {
 static void queueCmd(uint8_t kind, const char* name, int delta) {
   Cmd c;
   c.kind = kind;
-  strncpy(c.name, name, sizeof(c.name) - 1);
-  c.name[sizeof(c.name) - 1] = 0;
+  copyText(c.name, sizeof(c.name), name);
   c.delta = delta;
   c.queuedMs = millis();
   xQueueSend(g_cmdQ, &c, 0);                    // drops if the queue is full
@@ -988,8 +985,7 @@ bool net_get_profile_list(ProfileList& out, uint32_t lastVersion) {
 
 void net_request_profile(const char* name) {
   lock();
-  strncpy(g_profGetName, name, PROFILE_NAME_MAX);
-  g_profGetName[PROFILE_NAME_MAX] = 0;
+  copyText(g_profGetName, sizeof(g_profGetName), name);
   unlock();
   g_profGetReq = true;
 }
@@ -1004,7 +1000,7 @@ bool net_get_profile(ProfileData& out, uint32_t& version) {
 
 static void startOp(int op, const char* name) {
   lock();
-  if (name) { strncpy(g_profOpName, name, PROFILE_NAME_MAX); g_profOpName[PROFILE_NAME_MAX] = 0; }
+  if (name) copyText(g_profOpName, sizeof(g_profOpName), name);
   g_profStatus = PROF_BUSY;
   g_profMessage[0] = 0;
   unlock();
@@ -1021,7 +1017,7 @@ void net_select_profile(const char* name) { startOp(OP_SELECT, name); }
 int net_profile_status(char* message, size_t n) {
   lock();
   int s = g_profStatus;
-  if (message && n) { strncpy(message, g_profMessage, n - 1); message[n - 1] = 0; }
+  if (message && n) copyText(message, n, g_profMessage);
   unlock();
   return s;
 }
@@ -1039,7 +1035,7 @@ void net_start_calibration(float knownWeightG) {
 int net_calibration_status(char* message, size_t n) {
   lock();
   int s = g_calState;
-  if (message && n) { strncpy(message, g_calMessage, n - 1); message[n - 1] = 0; }
+  if (message && n) copyText(message, n, g_calMessage);
   unlock();
   return s;
 }
