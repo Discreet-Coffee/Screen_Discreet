@@ -93,7 +93,7 @@ static bool pollValues() {
   d.temp             = doc["temperatureC"] | 0.0f;
   d.pressure         = doc["pressureBar"] | 0.0f;
   d.weight           = doc["weightG"] | 0.0f;
-  d.setpoint         = (int)(doc["targetTempC"] | 0.0f);      // the heater's target now (brew or steam)
+  d.setpoint         = (int)lroundf(doc["targetTempC"] | 0.0f);   // the heater's target now (brew or steam), rounded (SC-07)
   d.pressuresetpoint = live["extractionPressureBar"] | 0;
   d.preinftime       = live["preinfusionS"] | 0;
   d.bloomtime        = live["bloomS"] | 0;
