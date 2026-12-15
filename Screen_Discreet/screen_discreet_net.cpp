@@ -83,7 +83,7 @@ static bool pollValues() {
   String body;
   if (!httpGet("/api/status", body)) return false;
 
-  DynamicJsonDocument doc(2048);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return false;
   JsonObject set  = doc["settings"];
   JsonObject live = doc["live"];
@@ -167,7 +167,7 @@ static void readAlert(JsonObject o, AlertInfo& a) {
 static void pollAlerts() {
   String body;
   if (!httpGet("/api/alerts", body)) return;
-  DynamicJsonDocument doc(8192);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return;
 
   static MachineAlerts a;                       // large: kept off the task's stack
@@ -205,7 +205,7 @@ static void readRange(JsonArray arr, const char* key, Range& r) {
 static void loadLimits() {
   String body;
   if (!httpGet("/api/limits", body)) return;
-  DynamicJsonDocument doc(4096);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return;
   MachineLimits l;                                 // starts as the built-in values
   JsonArray s = doc["settings"], live = doc["live"];
@@ -242,7 +242,7 @@ bool net_get_limits(MachineLimits& out, uint32_t lastVersion) {
 static void loadConfig() {
   String body;
   if (!httpGet("/api/config", body)) return;
-  DynamicJsonDocument doc(1536);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return;
 
   // If a key is missing, fall back to the machine's live value
@@ -278,7 +278,7 @@ static void saveConfig() {
   c = g_cfgToSave;
   unlock();
 
-  DynamicJsonDocument doc(512);
+  JsonDocument doc;
   doc["pidKp"]         = c.Kp;
   doc["pidKi"]         = c.Ki;
   doc["pidKd"]         = c.Kd;
@@ -341,7 +341,7 @@ static void finishOp(int code, const String& body, const char* okText) {
     g_profStatus = PROF_OK;
     snprintf(g_profMessage, sizeof(g_profMessage), "%s", okText);
   } else {
-    DynamicJsonDocument doc(256);
+    JsonDocument doc;
     const char* why = (deserializeJson(doc, body) == DeserializationError::Ok) ? (doc["error"] | "") : "";
     if (!why[0]) why = code < 0 ? "machine not reachable" : "the machine said no";
     g_profStatus = PROF_FAILED;
@@ -353,7 +353,7 @@ static void finishOp(int code, const String& body, const char* okText) {
 static void loadProfileList() {
   String body;
   if (httpRequest("GET", "/api/profiles", nullptr, &body) != 200) return;
-  DynamicJsonDocument doc(4096);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return;
   static ProfileList l;                        // large: kept off the task's stack
   l = ProfileList();
@@ -369,7 +369,7 @@ static void loadProfileList() {
 }
 
 static bool parseProfile(const String& body, ProfileData& p) {
-  DynamicJsonDocument doc(8192);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return false;
   p = ProfileData();
   copyText(p.name, sizeof(p.name), doc["name"] | "");
@@ -391,15 +391,15 @@ static bool parseProfile(const String& body, ProfileData& p) {
 }
 
 static String profileJson(const ProfileData& p) {
-  DynamicJsonDocument doc(8192);
+  JsonDocument doc;
   doc["name"] = p.name;
   doc["temperatureC"] = p.temperatureC;
   doc["stopAtWeightG"] = p.stopAtWeightG;
   doc["atWeight"] = p.rampDownAtWeight ? "rampDown" : "dump";
-  JsonArray steps = doc.createNestedArray("steps");
+  JsonArray steps = doc["steps"].to<JsonArray>();
   for (int i = 0; i < p.stepCount; i++) {
     const ProfileStep& s = p.steps[i];
-    JsonObject o = steps.createNestedObject();
+    JsonObject o = steps.add<JsonObject>();
     if (s.name[0]) o["name"] = s.name;
     if (s.pumpOff) o["pump"] = "off";
     else { o["pressureBar"] = s.pressureBar; o["transition"] = s.ramp ? "ramp" : "jump"; }
@@ -442,7 +442,7 @@ static void processProfiles() {
         code = httpRequest("DELETE", "/api/profile?name=" + urlEncode(name), nullptr, &body);
         finishOp(code, body, "Deleted");
       } else {
-        DynamicJsonDocument doc(128);
+        JsonDocument doc;
         doc["name"] = name;
         String json;
         serializeJson(doc, json);
@@ -476,7 +476,7 @@ static void processCalibration() {
     g_calStartReq = false;
     // too late (the machine was out of reach): never calibrate later with whatever is on the scale then
     if (millis() - g_calRequestedAt > 5000) { setCal(CAL_FAILED, "no answer from the machine. Try again"); return; }
-    DynamicJsonDocument doc(64);
+    JsonDocument doc;
     doc["knownWeightG"] = g_calKnownG;
     String json, body;
     serializeJson(doc, json);
@@ -485,7 +485,7 @@ static void processCalibration() {
       g_calStartedAt = g_calLastPoll = millis();
       return;                                    // running: polled below
     }
-    DynamicJsonDocument r(256);
+    JsonDocument r;
     const char* why = (deserializeJson(r, body) == DeserializationError::Ok) ? (r["error"] | "") : "";
     setCal(CAL_FAILED, why[0] ? why : "the machine did not answer");
     return;
@@ -497,7 +497,7 @@ static void processCalibration() {
     if (millis() - g_calStartedAt > 10000) setCal(CAL_FAILED, "no answer from the machine");
     return;
   }
-  DynamicJsonDocument r(256);
+  JsonDocument r;
   if (deserializeJson(r, body)) return;
   const char* state = r["state"] | "";
   const char* message = r["message"] | "";
@@ -691,12 +691,12 @@ static void resolveMachine() {
 static void processMachineWifi() {
   if (!g_mwRequested) return;
   g_mwRequested = false;
-  DynamicJsonDocument doc(256);
+  JsonDocument doc;
   lock(); doc["ssid"] = g_nextSsid; doc["password"] = g_nextPass; unlock();
   String json, body;
   serializeJson(doc, json);
   const int code = httpRequest("POST", "/api/wifi", &json, &body);
-  DynamicJsonDocument r(256);
+  JsonDocument r;
   const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
   lock();
   if (code == 200 && parsed) {
@@ -721,7 +721,7 @@ static void processCommands() {
       Serial.printf("[net] not sent (tapped %lu s ago): %s\n", (unsigned long)(ageMs / 1000), c.name);
       continue;
     }
-    DynamicJsonDocument doc(128);
+    JsonDocument doc;
     if (c.kind == CMD_ADJUST) { doc["parameter"] = c.name; doc["delta"] = c.delta; }
     else                      { doc["command"] = c.name; }
     String json;
