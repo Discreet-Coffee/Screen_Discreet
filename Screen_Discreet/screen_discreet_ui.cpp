@@ -17,6 +17,7 @@
 #include "screen_discreet_ui.h"
 #include "screen_discreet_net.h"
 #include "screen_discreet_config.h"
+#include "screen_discreet_photos.h"
 #include "lvgl.h"
 #include <stdio.h>
 #include <stdint.h>
@@ -2603,6 +2604,7 @@ static void ui_tick(lv_timer_t *t) {
   calib_tick();
   apply_limits();
   flush_tick(d, online);
+  photos_tick(online);
 
   // connection indicator and banner (red strip of the machine's active errors while online)
   if (online) {
@@ -3087,6 +3089,7 @@ void ui_init() {
 static lv_obj_t *g_otaOv = NULL, *g_otaArc = NULL, *g_otaPct = NULL, *g_otaMsg = NULL;
 
 void ui_ota_show(int pct, const char *msg) {
+  photos_hold(true);                     // the update's progress must show, not photos
   if (!g_otaOv) {
     g_otaOv = lv_obj_create(lv_layer_top());
     lv_obj_set_pos(g_otaOv, 0, 0);
@@ -3123,4 +3126,5 @@ void ui_ota_show(int pct, const char *msg) {
 
 void ui_ota_hide() {
   if (g_otaOv) { lv_obj_del(g_otaOv); g_otaOv = NULL; }
+  photos_hold(false);
 }

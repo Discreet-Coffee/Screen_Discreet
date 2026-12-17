@@ -117,3 +117,19 @@ scale (`/api/status` scaleSource "predict"), and has an ON/OFF switch bottom lef
 label). E10's button says CONTINUE WITH PREDICT when the machine's advice mentions predicted weight
 (once its numbers are measured), else CONTINUE WITH SHOT. App file in the workspace:
 `tools/test_round_V2.3.0/Screen_Discreet_V1.4.0_app.bin`.
+
+## Photo frame (2026-12-17, branch `photo-frame`, built, not flashed or tested)
+
+Skorch's design, asked one question at a time: when the machine has been out of reach for 1 minute
+(switched off; the screen has its own USB supply) and nobody has touched the screen for 1 minute, the
+screen shows the `.jpg`/`.jpeg` photos in the root of its own SD card: shuffled (no repeats until all
+have shown), 10 s each, the whole photo with black bars, a short fade through black. Only the machine
+coming back stops it; taps do nothing (no on/off switch: Skorch switches the screen off at the wall).
+No card or no photos: nothing changes (it looks again every minute). Card FAT32 only (exFAT is off in
+this board package). Up to 1,000 photos; phone photos are turned by their EXIF tag; progressive JPEGs
+are skipped. Code: `screen_discreet_photos.cpp` (a "photos" task on core 0 decodes with the chip's ROM
+JPEG decoder into one of two 1024x600 pictures in PSRAM while the other shows, on `lv_layer_sys()`),
+`screen_discreet_photo_fit.h` (fit, turn and EXIF maths, checked on a PC), settings `PHOTO_...` in
+`screen_discreet_config.h`. SD slot: MOSI 11, SCK 12, MISO 13, card select EXIO4 on the IO extension,
+held low (the card runs with no CS pin of its own). Memory (about 2.5 MB PSRAM) and the card are used
+only while it runs. A firmware update hides it (`photos_hold`).

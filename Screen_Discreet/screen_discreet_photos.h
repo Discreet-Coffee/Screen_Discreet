@@ -1,0 +1,15 @@
+// ============================================================================
+//  Discreet Screen - photo frame (2026-12-17, Skorch's design)
+//
+//  When the coffee machine has been out of reach for PHOTO_START_MS (it is switched
+//  off) and the screen hasn't been touched for as long, the screen shows the JPEG
+//  photos in the root of its SD card: shuffled, PHOTO_SHOW_MS each, the whole photo
+//  with black bars, fading through black. Only the machine coming back stops it
+//  (taps do nothing). No card, or no photos on it: nothing changes.
+//  The card must be FAT32: exFAT is switched off in this board package.
+// ============================================================================
+#pragma once
+#include <stdint.h>
+
+void photos_tick(bool online);   // from the UI timer (LVGL lock held): starts and runs the frame
+void photos_hold(bool hold);     // true while a firmware update shows: the frame stops and waits

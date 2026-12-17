@@ -47,6 +47,13 @@
 #define DIM_LEVEL            12            // 0-97
 #define FULL_LEVEL           90            // 0-97
 
+// ---- Photo frame (JPEG photos in the root of the screen's SD card, FAT32) ----
+#define PHOTO_START_MS       60000         // machine out of reach (and no touch) this long: photos start
+#define PHOTO_SHOW_MS        10000         // each photo stays this long
+#define PHOTO_FADE_MS        250           // fade out, then the same again fading in
+#define PHOTO_RETRY_MS       60000         // no card or no photos: look again after this
+#define PHOTO_MAX_FILES      1000          // photos beyond this are left out
+
 // ---- Over-the-air updates ----
 #define OTA_HOSTNAME         "discreet-screen"   // name shown in the Arduino IDE port list
 #define OTA_PASSWORD         "screen"         // IDE asks for this when you upload
