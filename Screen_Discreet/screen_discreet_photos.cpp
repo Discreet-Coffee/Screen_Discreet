@@ -54,6 +54,8 @@ static std::atomic<int>  s_req{-1};             // UI: decode the next photo int
 static std::atomic<int>  s_done{-1};            // task: gen * 4 + picture (or DONE_NONE)
 static std::atomic<int>  s_count{0};            // how many photos were found
 static uint16_t *s_buf[2] = {NULL, NULL};       // the two screen-sized pictures (RGB565, PSRAM)
+static std::atomic<const char *> s_why{""};      // task: why the last start failed (shown on Defaults)
+static char s_lastBad[48] = "";                 // task: the last photo that couldn't be shown
 
 static int ph_done_code(int gen, int code) { return gen * 4 + code; }
 
@@ -99,13 +101,23 @@ static void ph_shuffle() {
 static bool ph_setup() {
   const size_t pic = (size_t)PH_W * PH_H * 2;
   for (int i = 0; i < 2; i++) s_buf[i] = (uint16_t *)heap_caps_malloc(pic, MALLOC_CAP_SPIRAM);
-  s_pool   = (uint8_t *)heap_caps_malloc(PH_POOL_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  s_rbuf   = (uint8_t *)heap_caps_malloc(PH_READ_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+  // The chip's own RAM is nearly full (about 20 KB free), and the SD card driver needs some of it:
+  // so these two go in PSRAM (the decoder is a little slower there; the card driver copies as needed).
+  s_pool   = (uint8_t *)heap_caps_malloc(PH_POOL_BYTES, MALLOC_CAP_SPIRAM);
+  s_rbuf   = (uint8_t *)heap_caps_malloc(PH_READ_BYTES, MALLOC_CAP_SPIRAM);
   s_names  = (char *)heap_caps_malloc(PH_NAME_BYTES, MALLOC_CAP_SPIRAM);
   s_nameAt = (uint32_t *)heap_caps_malloc(PHOTO_MAX_FILES * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
   s_order  = (uint16_t *)heap_caps_malloc(PHOTO_MAX_FILES * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
   if (!s_buf[0] || !s_buf[1] || !s_pool || !s_rbuf || !s_names || !s_nameAt || !s_order) {
-    Serial.println("[photos] not enough memory");
+    static char why[160];                       // which one, and what was free (PSRAM, then internal)
+    snprintf(why, sizeof(why), "not enough memory [%d%d%d%d%d%d%d] PSRAM free %u KB, biggest %u KB; RAM free %u KB, biggest %u KB",
+             !!s_buf[0], !!s_buf[1], !!s_pool, !!s_rbuf, !!s_names, !!s_nameAt, !!s_order,
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024));
+    Serial.printf("[photos] %s\n", why);
+    s_why = why;
     return false;
   }
 
@@ -118,6 +130,7 @@ static bool ph_setup() {
   bus.max_transfer_sz = 4096;
   if (spi_bus_initialize(PH_SPI_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK) {
     Serial.println("[photos] SD bus failed");
+    s_why = "SD bus failed";
     return false;
   }
   s_busOn = true;
@@ -130,9 +143,13 @@ static bool ph_setup() {
   mc.format_if_mount_failed = false;               // never format the user's card
   mc.max_files = 2;
   mc.allocation_unit_size = 0;
-  if (esp_vfs_fat_sdspi_mount(PH_MOUNT, &host, &dev, &mc, &s_card) != ESP_OK) {
+  const esp_err_t err = esp_vfs_fat_sdspi_mount(PH_MOUNT, &host, &dev, &mc, &s_card);
+  if (err != ESP_OK) {
     s_card = NULL;
-    Serial.println("[photos] no SD card (or not FAT32)");
+    static char why[64];
+    snprintf(why, sizeof(why), "no SD card, or not FAT32 (%s)", esp_err_to_name(err));
+    s_why = why;
+    Serial.printf("[photos] %s\n", why);
     return false;
   }
 
@@ -156,7 +173,7 @@ static bool ph_setup() {
   }
   s_count = n;
   Serial.printf("[photos] %d photo(s) on the SD card\n", n);
-  if (n == 0) return false;
+  if (n == 0) { s_why = "no .jpg photos in the card's root"; return false; }
   s_last = -1;
   ph_shuffle();
   return true;
@@ -226,7 +243,10 @@ static bool ph_decode_file(const char *name, uint16_t *dst, int gen) {
     ok = (r == JDR_OK);
   }
   fclose(f);
-  if (!ok && r != JDR_INTR) Serial.printf("[photos] can't show %s (code %d)\n", name, (int)r);   // e.g. progressive JPEG
+  if (!ok && r != JDR_INTR) {                                  // e.g. a progressive JPEG
+    Serial.printf("[photos] can't show %s (code %d)\n", name, (int)r);
+    snprintf(s_lastBad, sizeof(s_lastBad), "%.36s (%d)", name, (int)r);
+  }
   return ok;
 }
 
@@ -263,6 +283,7 @@ static void ph_task(void *) {
     const int req = s_req.exchange(-1);
     if (req == 0 || req == 1) {
       const bool ok = ph_decode_next(s_buf[req], gen);
+      if (!ok) s_why = "none of the photos could be shown";
       if (s_run && s_gen == gen) s_done = ph_done_code(gen, ok ? req : DONE_NONE);
     } else {
       vTaskDelay(pdMS_TO_TICKS(50));
@@ -398,4 +419,41 @@ void photos_tick(bool online) {
       break;
     }
   }
+}
+
+// One line for the Defaults page: what the photo frame is doing, and why not
+void photos_status(char *out, size_t n) {
+  const uint32_t now = millis();
+  const unsigned long idleS = lv_disp_get_inactive_time(NULL) / 1000;
+  switch (s_ui) {
+    case P_OFF:
+      if (s_hold) snprintf(out, n, "Photos: paused for an update");
+      else if (now - s_offlineSince < 2000) snprintf(out, n, "Photos: off while the machine is on");
+      else if (s_retryWait) snprintf(out, n, "Photos: %s (looks again in %ld s)", s_why.load(),
+                                     (long)((int32_t)(s_retryAt - now) / 1000));
+      else snprintf(out, n, "Photos: machine away %lu s, last touch %lu s ago (both need %d s)",
+                    (unsigned long)((now - s_offlineSince) / 1000), idleS, PHOTO_START_MS / 1000);
+      break;
+    case P_STARTING: snprintf(out, n, "Photos: reading the SD card"); break;
+    case P_FIRST:    snprintf(out, n, "Photos: %d found, loading the first", (int)s_count); break;
+    default:         snprintf(out, n, "Photos: showing %d", (int)s_count); break;
+  }
+  if (s_lastBad[0]) {
+    const size_t l = strlen(out);
+    if (l < n) snprintf(out + l, n - l, ". Can't show: %s", s_lastBad);
+  }
+}
+
+// Seconds until the photos start (for the "Machine not found" pop-up), or -1 if they won't:
+// the machine is on, an update is showing, they are already on, or the last look found no photos.
+int photos_starts_in_s() {
+  if (s_ui != P_OFF || s_hold || s_retryWait) return -1;
+  const uint32_t now = millis();
+  const uint32_t away = now - s_offlineSince;
+  if (away < 2000) return -1;                                       // the machine is on
+  const uint32_t idle = lv_disp_get_inactive_time(NULL);
+  uint32_t left = 0;
+  if (away < PHOTO_START_MS) left = PHOTO_START_MS - away;
+  if (idle < PHOTO_START_MS && PHOTO_START_MS - idle > left) left = PHOTO_START_MS - idle;
+  return (int)((left + 999) / 1000);
 }

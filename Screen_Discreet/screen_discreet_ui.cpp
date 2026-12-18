@@ -1436,6 +1436,8 @@ static void update_tuning() {
       if (!g_tLoaded)      snprintf(b, sizeof(b), "Loading configuration from the machine...");
       else if (g_tDirty)   snprintf(b, sizeof(b), "Unsaved changes - press SAVE to write them to the machine.");
       else                 net_info(b, sizeof(b));
+      const size_t l = strlen(b);                // and what the photo frame is doing
+      if (l + 2 < sizeof(b)) { b[l] = '\n'; photos_status(b + l + 1, sizeof(b) - l - 1); }
       set_text(bar, b);
     }
   }
@@ -2313,6 +2315,7 @@ static void profiles_tick() {
 #define ALERT_MESSAGE_MS       3000
 #define ALERT_FRESH_S          10      // on start-up, older heads-ups and good news are skipped
 #define SCREEN_ALERT_AFTER_MS  5000    // the screen's own problems pop up only if they last this long
+#define SCREEN_WIFI_ALERT_AFTER_MS 20000   // "No Wi-Fi" waits longer: joining after a restart can take a while
 #define ALERT_REMEMBER         30
 #define KEY_NO_WIFI            0xFFFFFF01u
 #define KEY_NO_MACHINE         0xFFFFFF02u
@@ -2334,7 +2337,8 @@ static uint32_t  g_alertSeenId = 0, g_alertSeq = 0;
 static bool      g_alertFirst = true;
 static MachineAlerts g_al;
 static uint32_t  g_offlineSince = 0;
-static bool      g_screenAlertQueued = false;
+static uint32_t  g_screenAlertKey = 0;   // the screen note queued (KEY_NO_WIFI / KEY_NO_MACHINE), 0 none
+static uint32_t  g_screenCond = 0;       // what is wrong now (same keys), since g_offlineSince
 static lv_obj_t *g_popBox = NULL;
 static lv_obj_t *g_popOv, *g_popCode, *g_popTitle, *g_popAdvice, *g_popNote, *g_popOk, *g_popContinue;
 static int32_t   g_popIndex = 0;        // the pop-up's place among the top layer's overlays when built
@@ -2515,26 +2519,43 @@ static void alerts_build() {
   lv_obj_add_flag(g_msgBox, LV_OBJ_FLAG_HIDDEN);
 }
 
-// The screen's own problems: pop up once if they last more than 5 seconds, and
-// close by themselves when the connection is back.
+// The screen's own problems: "No Wi-Fi" pops up if it lasts SCREEN_WIFI_ALERT_AFTER_MS (joining
+// after a restart can take a while), "Machine not found" if it lasts SCREEN_ALERT_AFTER_MS. Each
+// closes by itself once it is no longer true: when Wi-Fi joins, "No Wi-Fi" goes (and "Machine not
+// found" follows if the machine still isn't there); when the machine answers, both go.
+static void screen_alert_drop() {
+  if (!g_screenAlertKey) return;
+  for (int i = g_popN - 1; i >= 0; i--) {
+    if (g_popQ[i].key != g_screenAlertKey) continue;
+    popup_remove(i);
+    if (i == 0) popup_show_next();                // it was the one on show
+  }
+  g_screenAlertKey = 0;
+}
+
 static void alerts_screen_tick(bool online, int link) {
   if (online) {
     g_offlineSince = 0;
-    if (g_screenAlertQueued) {
-      for (int i = g_popN - 1; i >= 0; i--)
-        if (g_popQ[i].key == KEY_NO_WIFI || g_popQ[i].key == KEY_NO_MACHINE) popup_remove(i);
-      popup_show_next();
+    g_screenCond = 0;
+    if (g_screenAlertKey) {
+      screen_alert_drop();
       alert_forget(KEY_NO_WIFI);
       alert_forget(KEY_NO_MACHINE);
-      g_screenAlertQueued = false;
     }
     return;
   }
-  if (link == NET_NO_WIFI_SET) return;            // the Wi-Fi setup screen asks instead
-  if (g_offlineSince == 0) { g_offlineSince = lv_tick_get(); return; }
-  if (g_screenAlertQueued || lv_tick_elaps(g_offlineSince) < SCREEN_ALERT_AFTER_MS) return;
-  g_screenAlertQueued = true;
-  if (link == NET_WIFI_DOWN) {
+  // What is wrong now: nothing to say while no Wi-Fi is set (the Wi-Fi setup screen asks instead)
+  const uint32_t cond = link == NET_NO_WIFI_SET ? 0 : link == NET_WIFI_DOWN ? KEY_NO_WIFI : KEY_NO_MACHINE;
+  if (cond != g_screenCond) {                     // it changed: the old note is out of date
+    g_screenCond = cond;
+    g_offlineSince = lv_tick_get();
+    if (g_screenAlertKey && g_screenAlertKey != cond) screen_alert_drop();
+  }
+  if (!cond || g_screenAlertKey == cond) return;
+  const uint32_t wait = cond == KEY_NO_WIFI ? SCREEN_WIFI_ALERT_AFTER_MS : SCREEN_ALERT_AFTER_MS;
+  if (lv_tick_elaps(g_offlineSince) < wait) return;
+  g_screenAlertKey = cond;
+  if (cond == KEY_NO_WIFI) {
     char ssid[33], advice[224];
     net_wifi_saved(ssid, sizeof(ssid));
     snprintf(advice, sizeof(advice), "The screen can't join %s. Check the router is on. "
@@ -2588,8 +2609,18 @@ static void alerts_machine_tick() {
   }
 }
 
+// "Machine not found" counts down to the photo frame (when it will start: photos on the card)
+static void photo_countdown_tick() {
+  if (g_popN == 0 || g_popQ[0].key != KEY_NO_MACHINE || lv_obj_has_flag(g_popOv, LV_OBJ_FLAG_HIDDEN)) return;
+  const int s = photos_starts_in_s();
+  char b[48] = "";
+  if (s > 0) snprintf(b, sizeof(b), "Photos in %d s", s);
+  set_text(g_popNote, b);
+}
+
 static void alerts_tick(bool online, int link) {
   alerts_screen_tick(online, link);
+  photo_countdown_tick();
   if (online) alerts_machine_tick();
   if (g_msgShowing && lv_tick_elaps(g_msgShownAt) >= ALERT_MESSAGE_MS) message_show_next();
 }
