@@ -129,8 +129,8 @@ No card or no photos: nothing changes (it looks again every minute). Card FAT32 
 this board package). Up to 1,000 photos; phone photos are turned by their EXIF tag; progressive JPEGs
 are skipped. Code: `screen_discreet_photos.cpp` (a "photos" task on core 0 decodes with the chip's ROM
 JPEG decoder into one of two 1024x600 pictures in PSRAM while the other shows, on `lv_layer_sys()`),
-`screen_discreet_photo_fit.h` (fit, turn and EXIF maths, checked on a PC; `photos_status()` gives a
-"Photos: ..." line saying why nothing shows, off the info bar since V1.4.6), settings `PHOTO_...` in
-`screen_discreet_config.h`. SD slot: MOSI 11, SCK 12, MISO 13, card select EXIO4 on the IO extension,
+`screen_discreet_photo_fit.h` (fit, turn and EXIF maths, checked on a PC), settings `PHOTO_...` in
+`screen_discreet_config.h`. `photos_status()` (in the photos file) gives a "Photos: ..." line saying why
+nothing shows; it is off the info bar since V1.4.6. SD slot: MOSI 11, SCK 12, MISO 13, card select EXIO4 on the IO extension,
 held low (the card runs with no CS pin of its own). Memory (about 2.5 MB PSRAM) and the card are used
 only while it runs. A firmware update hides it (`photos_hold`).
