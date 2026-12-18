@@ -923,7 +923,7 @@ int  net_save_status()       { return g_saveStatus; }
 void net_clear_save_status() { g_saveStatus = 0; }
 int  net_link_state()        { return g_link; }
 
-// one line: the versions, addresses and signal
+// one line: the versions, addresses and signal (the whole info bar since V1.4.6)
 void net_info(char* buf, size_t n) {
   String me = WiFi.localIP().toString();
   lock();
@@ -933,7 +933,7 @@ void net_info(char* buf, size_t n) {
   unlock();
   String mc = haveIp ? ip.toString() : String("not found");
   // The machine's memory line was taken off (Skorch, 2026-12-18): the machine warns by itself (H7),
-  // and its web page still shows the numbers. The photo frame's line follows (screen_discreet_ui.cpp).
+  // and its web page still shows the numbers.
   snprintf(buf, n, "Screen %s (%s)   Machine %s (%s)   Wi-Fi %d dBm",
            SCREEN_VERSION, me.c_str(), d.machineVersion[0] ? d.machineVersion : "?", mc.c_str(),
            (int)WiFi.RSSI());

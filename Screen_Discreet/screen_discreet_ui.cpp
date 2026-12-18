@@ -1440,8 +1440,8 @@ static void update_tuning() {
       if (!g_tLoaded)      snprintf(b, sizeof(b), "Loading configuration from the machine...");
       else if (g_tDirty)   snprintf(b, sizeof(b), "Unsaved changes - press SAVE to write them to the machine.");
       else                 net_info(b, sizeof(b));
-      const size_t l = strlen(b);                // and what the photo frame is doing
-      if (l + 2 < sizeof(b)) { b[l] = '\n'; photos_status(b + l + 1, sizeof(b) - l - 1); }
+      // The photo frame's line (photos_status) was taken off once it worked (Skorch, 2026-12-18).
+      // To find out why photos don't show, put it back: append '\n' then photos_status(...).
       set_text(bar, b);
     }
   }
