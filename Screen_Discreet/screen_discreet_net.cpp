@@ -923,13 +923,7 @@ int  net_save_status()       { return g_saveStatus; }
 void net_clear_save_status() { g_saveStatus = 0; }
 int  net_link_state()        { return g_link; }
 
-// bytes as "4.8 KB", or "off" when that job is not running
-static void kb1(int32_t b, char* out, size_t n) {
-  if (b < 0) snprintf(out, n, "off");
-  else snprintf(out, n, "%.1f KB", b / 1024.0f);
-}
-
-// two lines: the versions, addresses and signal, then the machine's memory readings
+// one line: the versions, addresses and signal
 void net_info(char* buf, size_t n) {
   String me = WiFi.localIP().toString();
   lock();
@@ -938,17 +932,11 @@ void net_info(char* buf, size_t n) {
   const IPAddress ip = g_ip;
   unlock();
   String mc = haveIp ? ip.toString() : String("not found");
-  int k = snprintf(buf, n, "Screen %s (%s)   Machine %s (%s)   Wi-Fi %d dBm",
-                   SCREEN_VERSION, me.c_str(), d.machineVersion[0] ? d.machineVersion : "?", mc.c_str(),
-                   (int)WiFi.RSSI());
-  if (d.memFree >= 0 && k > 0 && (size_t)k < n) {
-    char sl[16], ss[16], sc[16];
-    kb1(d.stackLoop, sl, sizeof(sl));
-    kb1(d.stackScale, ss, sizeof(ss));
-    kb1(d.stackLoadCell, sc, sizeof(sc));
-    snprintf(buf + k, n - k, "\nMachine memory %ld KB free, lowest %ld KB   Spare stack: loop %s, scale %s, load cell %s",
-             (long)(d.memFree / 1024), (long)(d.memLowest / 1024), sl, ss, sc);
-  }
+  // The machine's memory line was taken off (Skorch, 2026-12-18): the machine warns by itself (H7),
+  // and its web page still shows the numbers. The photo frame's line follows (screen_discreet_ui.cpp).
+  snprintf(buf, n, "Screen %s (%s)   Machine %s (%s)   Wi-Fi %d dBm",
+           SCREEN_VERSION, me.c_str(), d.machineVersion[0] ? d.machineVersion : "?", mc.c_str(),
+           (int)WiFi.RSSI());
 }
 
 void net_pause(bool p) { g_paused = p; }
