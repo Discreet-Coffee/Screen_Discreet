@@ -2953,22 +2953,23 @@ static void popup_drop(uint32_t key) {
   }
 }
 
+// S2 (Skorch, 2026-12-18): the own network keeps its public default password, and each message says so.
 static void wifi_machine_tick(const MachineData &d, bool online) {
   if (!online || d.wifiMode < 0) return;               // not reachable, or an older machine
   if (d.wifiMode == 1) {
     const char *title, *advice;
     if (strcmp(d.wifiReason, "notSet") == 0) {
       title = "Machine's own Wi-Fi";
-      advice = "No Wi-Fi is set up on the machine, so it runs its own network, Discreet Coffee. Everything works. "
-               "To connect it to your Wi-Fi: Defaults, WI-FI, then MACHINE WI-FI.";
+      advice = "No Wi-Fi is set up, so the machine runs its own network, Discreet Coffee. Its password is the public default. "
+               "To join your Wi-Fi: Defaults, WI-FI, then MACHINE WI-FI.";
     } else if (strcmp(d.wifiReason, "dropped") == 0) {
       title = "Your Wi-Fi dropped";
-      advice = "So the machine started its own network, Discreet Coffee. Everything still works. "
-               "It keeps trying your Wi-Fi, and asks before going back to it.";
+      advice = "So the machine started its own network, Discreet Coffee. Its password is the public default. "
+               "It keeps trying your Wi-Fi, and asks before going back.";
     } else {
       title = "Couldn't join your Wi-Fi";
-      advice = "The machine couldn't join your Wi-Fi, so it started its own network, Discreet Coffee. "
-               "Everything still works. Check the Wi-Fi name and password in the machine's config.json.";
+      advice = "So the machine started its own network, Discreet Coffee. Its password is the public default. "
+               "Check the Wi-Fi name and password in the machine's config.json.";
     }
     popup_queue(KEY_OWN_WIFI, "WI-FI", title, advice, false);
   } else {                                             // back on your Wi-Fi: show it again next time
