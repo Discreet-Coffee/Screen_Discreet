@@ -3,14 +3,15 @@
 //
 //  Pages:   BREW      live shot dashboard (pressure gauge, weight, temp, chart)
 //           CONTROLS  big +/- tiles for the brew settings
-//           DEFAULTS  saved brew/steam temperature and brew weight, scale
-//                     calibration, dark mode, Wi-Fi, and the button to TUNING
-//           TUNING    PID and machine configuration (saved to the machine).
-//                     No tab of its own: opened from DEFAULTS
+//           TUNING    (the Defaults tab until V1.4.7) saved brew/steam temperature
+//                     and brew weight, SAVE, scale calibration, the OPV check,
+//                     brew by weight, and PID, dark mode and Wi-Fi
+//           PID       PID and offsets (saved to the machine).
+//                     No tab of its own: opened from TUNING
 //           PROFILES  the machine's pressure profiles: the list, a graph of the
 //                     chosen one, and Use / Edit / Copy / Delete
 //           EDITOR    one profile's settings and steps. No tab: opened from PROFILES
-//  The tabs along the top are Brew, Controls, Defaults and Profiles.
+//  The tabs along the top are Brew, Controls, Tuning and Profiles.
 //
 //  All colours are in the block just below if you want to restyle it.
 // ============================================================================
@@ -139,9 +140,9 @@ static bool g_dark = UI_DARK;
 #define PAGE_H     (SCR_H - BAR_H)
 #define N_PAGES    6
 #define N_TABS     4
-enum { PAGE_BREW = 0, PAGE_CONTROLS = 1, PAGE_DEFAULTS = 2, PAGE_TUNING = 3, PAGE_PROFILES = 4, PAGE_EDITOR = 5 };
+enum { PAGE_BREW = 0, PAGE_CONTROLS = 1, PAGE_TUNING = 2, PAGE_PID = 3, PAGE_PROFILES = 4, PAGE_EDITOR = 5 };
 // which page each tab opens (Tuning has no tab: it is opened from Defaults)
-static const int g_tabPage[N_TABS] = {PAGE_BREW, PAGE_CONTROLS, PAGE_DEFAULTS, PAGE_PROFILES};
+static const int g_tabPage[N_TABS] = {PAGE_BREW, PAGE_CONTROLS, PAGE_TUNING, PAGE_PROFILES};
 
 // ------------------------------------------------------------- widgets -----
 static lv_obj_t *g_pages[N_PAGES];
@@ -178,6 +179,7 @@ enum { F_KP, F_KI, F_KD, F_OFFSET, F_WOFFSET, F_SETPOINT, F_STEAM, F_TWEIGHT, N_
 static lv_obj_t *g_fVal[N_FIELDS];        // value label of each tile (NULL until its page is built)
 static lv_obj_t *g_fArc[N_FIELDS];        // ring of each tile
 static lv_obj_t *g_sw;                    // PID only switch (Tuning page)
+static lv_obj_t *g_swPredict = NULL;      // "ask the cup weight" switch (Tuning page, BREW BY WEIGHT)
 static lv_obj_t *g_lblInfoBar[2];         // info line: [0] Defaults page, [1] Tuning page
 static lv_obj_t *g_btnSave[2], *g_lblSave[2], *g_lblSaveState[2];
 static MachineConfig g_tcfg;
@@ -207,8 +209,10 @@ static bool     g_dimmed = false;
 // Forward declarations for builders
 static void build_brew_page(lv_obj_t *page);
 static void build_controls_page(lv_obj_t *page);
-static void build_defaults_page(lv_obj_t *page);
-static void build_tuning_page(lv_obj_t *page);
+static void build_tuning_page(lv_obj_t *page);   // the Tuning tab (was Defaults)
+static void build_pid_page(lv_obj_t *page);      // opened from Tuning, PID
+static void predict_tick(const MachineData &d, bool online);   // the cup weight pop-up
+static void opv_tick();                                         // the OPV check card
 static void build_profiles_page(lv_obj_t *page);
 static void build_editor_page(lv_obj_t *page);
 static void profiles_on_show();
@@ -465,8 +469,8 @@ static void show_page(int idx) {
     g_pageBuilt[idx] = true;
     if (idx == 0) build_brew_page(g_pages[0]);
     else if (idx == 1) build_controls_page(g_pages[1]);
-    else if (idx == 2) build_defaults_page(g_pages[2]);
-    else if (idx == 3) build_tuning_page(g_pages[3]);
+    else if (idx == 2) build_tuning_page(g_pages[2]);
+    else if (idx == 3) build_pid_page(g_pages[3]);
     else if (idx == PAGE_PROFILES) build_profiles_page(g_pages[PAGE_PROFILES]);
     else if (idx == PAGE_EDITOR) build_editor_page(g_pages[PAGE_EDITOR]);
   }
@@ -476,7 +480,7 @@ static void show_page(int idx) {
     else          lv_obj_add_flag(g_pages[i], LV_OBJ_FLAG_HIDDEN);
   }
   // the tab for this page is lit; Tuning lights Defaults, the page it is opened from
-  const int tabPage = (idx == PAGE_TUNING) ? PAGE_DEFAULTS : (idx == PAGE_EDITOR) ? PAGE_PROFILES : idx;
+  const int tabPage = (idx == PAGE_PID) ? PAGE_TUNING : (idx == PAGE_EDITOR) ? PAGE_PROFILES : idx;
   for (int i = 0; i < N_TABS; i++) {
     bool on = (g_tabPage[i] == tabPage);
     lv_obj_set_style_bg_color(g_tabs[i], on ? C_BLUE : C_BTN, 0);
@@ -525,7 +529,7 @@ static void build_topbar() {
   lv_obj_t *t = mk_label(bar, "Discreet Coffee", FONT_M, C_TEXT);
   lv_obj_set_pos(t, 84, 20);
 
-  const char *names[N_TABS] = {"Brew", "Controls", "Defaults", "Profiles"};
+  const char *names[N_TABS] = {"Brew", "Controls", "Tuning", "Profiles"};
   for (int i = 0; i < N_TABS; i++) {
     g_tabs[i] = mk_btn(bar, names[i], 280 + i * 142, 8, 134, 48, C_BTN, C_TEXT, FONT_M,
                        tab_cb, (void *)(intptr_t)g_tabPage[i]);
@@ -885,6 +889,10 @@ static void config_refresh_labels() {
     if (g_tcfg.PIDonly) lv_obj_add_state(g_sw, LV_STATE_CHECKED);
     else                lv_obj_clear_state(g_sw, LV_STATE_CHECKED);
   }
+  if (g_swPredict && g_tLoaded) {
+    if (g_tcfg.predictTune) lv_obj_add_state(g_swPredict, LV_STATE_CHECKED);
+    else                    lv_obj_clear_state(g_swPredict, LV_STATE_CHECKED);
+  }
 }
 
 static void field_cb(lv_event_t *e) {
@@ -988,20 +996,7 @@ static void mk_graph_tile(lv_obj_t *page, int slot) {
 }
 
 static void open_tuning_cb(lv_event_t *e) {
-  if (lv_event_get_code(e) == LV_EVENT_CLICKED) show_page(PAGE_TUNING);
-}
-
-// "Tuning" tile on the Defaults page: the way into the Tuning page (it has no tab)
-static void mk_tuning_card(lv_obj_t *page, int slot) {
-  int x, y;
-  slot_pos(slot, &x, &y);
-  lv_obj_t *c = mk_card(page, x, y, 242, 236);
-  lv_obj_t *t = mk_label(c, "TUNING", FONT_S, C_DIM);
-  lv_obj_set_pos(t, 16, 12);
-  lv_obj_t *u = mk_label(c, "PID, offsets,\ngraph time", FONT_M, C_DIM);
-  lv_obj_set_style_text_align(u, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(u, LV_ALIGN_TOP_MID, 0, 56);
-  mk_btn(c, "OPEN TUNING", 14, 136, 214, 80, C_BLUE, C_WHITE, FONT_M, open_tuning_cb, NULL);
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) show_page(PAGE_PID);
 }
 
 // "Dark mode" tile on the Defaults page: saves the choice on the screen (not the
@@ -1029,25 +1024,27 @@ static void wifi_btn_cb(lv_event_t *e) {
   if (lv_event_get_code(e) == LV_EVENT_CLICKED) wifi_open();
 }
 
-// "Screen" tile on the Defaults page: dark mode, and the Wi-Fi setup screen.
+// "PID AND SCREEN" tile on the Tuning page: the way into the PID page (it has no tab),
+// dark mode, and the Wi-Fi setup screen.
 static void mk_dark_card(lv_obj_t *page, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
-  lv_obj_t *t = mk_label(c, "SCREEN", FONT_S, C_DIM);
+  lv_obj_t *t = mk_label(c, "PID AND SCREEN", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
   lv_obj_t *dl = mk_label(c, "Dark mode", FONT_M, C_TEXT);
-  lv_obj_set_pos(dl, 16, 56);
-  g_darkNote = mk_label(c, "restarts the screen", FONT_XS, C_DIM);
-  lv_obj_set_pos(g_darkNote, 16, 104);
-  mk_btn(c, LV_SYMBOL_WIFI "  WI-FI", 14, 150, 214, 70, C_BLUE, C_WHITE, FONT_M, wifi_btn_cb, NULL);
+  lv_obj_set_pos(dl, 16, 52);
+  g_darkNote = mk_label(c, "", FONT_XS, C_DIM);
+  lv_obj_set_pos(g_darkNote, 16, 84);
   lv_obj_t *sw = lv_switch_create(c);
   lv_obj_set_size(sw, 84, 44);
-  lv_obj_set_pos(sw, 142, 48);
+  lv_obj_set_pos(sw, 142, 44);
   lv_obj_set_style_bg_color(sw, C_GREY, LV_PART_MAIN);
   lv_obj_set_style_bg_color(sw, C_BLUE, (lv_style_selector_t)(LV_PART_INDICATOR | LV_STATE_CHECKED));
   if (g_dark) lv_obj_add_state(sw, LV_STATE_CHECKED);
   lv_obj_add_event_cb(sw, dark_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+  mk_btn(c, "PID", 14, 108, 214, 56, C_BLUE, C_WHITE, FONT_M, open_tuning_cb, NULL);
+  mk_btn(c, LV_SYMBOL_WIFI "  WI-FI", 14, 172, 214, 52, C_BTN, C_TEXT, FONT_M, wifi_btn_cb, NULL);
 }
 
 // "Scale calibration" (load cell): tare the empty scale, put 400 g on, calibrate.
@@ -1074,19 +1071,17 @@ static void cal_btn_cb(lv_event_t *e) {
 static void mk_calib_card(lv_obj_t *page, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
-  lv_obj_t *c = mk_card(page, x, y, 242 + 253, 236);       // two slots wide
-  lv_obj_t *t = mk_label(c, "SCALE CALIBRATION  (load cell)", FONT_S, C_DIM);
+  lv_obj_t *c = mk_card(page, x, y, 242, 236);
+  lv_obj_t *t = mk_label(c, "SCALE  (load cell)", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
-  lv_obj_t *s = mk_label(c, "1   Empty the scale, then tap TARE\n"
-                            "2   Put exactly 400 g on it (a mug of water)\n"
-                            "3   Wait 3 seconds, then tap CALIBRATE", FONT_XS, C_TEXT);
-  lv_obj_set_pos(s, 16, 42);
+  lv_obj_t *s = mk_label(c, "1  Empty it: TARE\n2  400 g on it (a mug\n    of water), wait 3 s:\n    CALIBRATE", FONT_XS, C_TEXT);
+  lv_obj_set_pos(s, 16, 40);
   g_calStatus = mk_label(c, "", FONT_XS, C_DIM);
   lv_label_set_long_mode(g_calStatus, LV_LABEL_LONG_WRAP);
-  lv_obj_set_width(g_calStatus, 460);
-  lv_obj_set_pos(g_calStatus, 16, 118);
-  mk_btn(c, "TARE", 14, 166, 150, 58, C_BLUE, C_WHITE, FONT_M, cal_btn_cb, (void *)(intptr_t)0);
-  mk_btn(c, "CALIBRATE", 176, 166, 200, 58, C_GREEN, C_WHITE, FONT_M, cal_btn_cb, (void *)(intptr_t)1);
+  lv_obj_set_width(g_calStatus, 214);
+  lv_obj_set_pos(g_calStatus, 16, 120);
+  mk_btn(c, "TARE", 14, 172, 88, 52, C_BLUE, C_WHITE, FONT_S, cal_btn_cb, (void *)(intptr_t)0);
+  mk_btn(c, "CALIBRATE", 108, 172, 120, 52, C_GREEN, C_WHITE, FONT_S, cal_btn_cb, (void *)(intptr_t)1);
 }
 
 // Each tick: show how the calibration is going.
@@ -1114,22 +1109,82 @@ static void calib_tick() {
   }
 }
 
-// DEFAULTS:  Brew Temp - Steam Temp  - Brew Weight - Tuning
-//            Scale calibration (2 wide) - Dark mode - Save
-static void build_defaults_page(lv_obj_t *page) {
+// "OPV" tile: opens the pressure sensor / OPV check (a full-screen card, opv_ code below).
+static void opv_open();
+static void opv_open_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) opv_open();
+}
+
+static void mk_opv_card(lv_obj_t *page, int slot) {
+  int x, y;
+  slot_pos(slot, &x, &y);
+  lv_obj_t *c = mk_card(page, x, y, 242, 236);
+  lv_obj_t *t = mk_label(c, "PRESSURE / OPV", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  lv_obj_t *u = mk_label(c, "Checks the pressure\nsensor against your\nOPV, or finds your OPV", FONT_XS, C_TEXT);
+  lv_obj_set_style_text_align(u, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(u, LV_ALIGN_TOP_MID, 0, 52);
+  mk_btn(c, "TEST OPV", 14, 144, 214, 80, C_BLUE, C_WHITE, FONT_M, opv_open_cb, NULL);
+}
+
+// "Brew by weight" tile: the switch for "ask what the cup weighed after each predicted
+// shot" (saved to the machine with SAVE, like PID only), and CALIBRATE, which does
+// nothing yet: the calibration is still being made on the web page (Skorch, 2026-12-20).
+static lv_obj_t *g_bbwNote = NULL;
+
+static void predict_sw_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+  if (!g_tLoaded) {                                // nothing to change yet: put it back
+    if (g_tcfg.predictTune) lv_obj_add_state(g_swPredict, LV_STATE_CHECKED);
+    else                    lv_obj_clear_state(g_swPredict, LV_STATE_CHECKED);
+    return;
+  }
+  g_tcfg.predictTune = lv_obj_has_state(g_swPredict, LV_STATE_CHECKED);
+  g_tDirty = true;
+  g_saveStage = 0;
+  set_save_ui("SAVE", C_GREEN);
+}
+
+static void bbw_cal_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) set_text(g_bbwNote, "Coming soon");
+}
+
+static void mk_bbw_card(lv_obj_t *page, int slot) {
+  int x, y;
+  slot_pos(slot, &x, &y);
+  lv_obj_t *c = mk_card(page, x, y, 242, 236);
+  lv_obj_t *t = mk_label(c, "BREW BY WEIGHT", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  lv_obj_t *u = mk_label(c, "Ask the cup\nweight after a\npredicted shot", FONT_XS, C_TEXT);
+  lv_obj_set_pos(u, 16, 44);
+  g_swPredict = lv_switch_create(c);
+  lv_obj_set_size(g_swPredict, 84, 44);
+  lv_obj_set_pos(g_swPredict, 142, 52);
+  lv_obj_set_style_bg_color(g_swPredict, C_GREY, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(g_swPredict, C_BLUE, (lv_style_selector_t)(LV_PART_INDICATOR | LV_STATE_CHECKED));
+  lv_obj_add_event_cb(g_swPredict, predict_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
+  g_bbwNote = mk_label(c, "", FONT_XS, C_DIM);
+  lv_obj_align(g_bbwNote, LV_ALIGN_TOP_MID, 0, 120);
+  mk_btn(c, "CALIBRATE", 14, 144, 214, 80, C_BTN, C_TEXT, FONT_M, bbw_cal_cb, NULL);
+}
+
+// TUNING:  Brew Temp - Steam Temp - Brew Weight    - Machine config (Save)
+//          Scale     - OPV        - Brew by weight - PID and screen
+static void build_tuning_page(lv_obj_t *page) {
   mk_field_tile(page, F_SETPOINT, 0);
   mk_field_tile(page, F_STEAM, 1);
   mk_field_tile(page, F_TWEIGHT, 2);
-  mk_tuning_card(page, 3);
+  mk_save_card(page, 3, 0);
   mk_calib_card(page, 4);
-  mk_dark_card(page, 6);
-  mk_save_card(page, 7, 0);
+  mk_opv_card(page, 5);
+  mk_bbw_card(page, 6);
+  mk_dark_card(page, 7);
   config_refresh_labels();
 }
 
-// TUNING:    PID Kp      - PID Ki         - PID Kd - PID only
-//            Temp Offset - Weight Offset  - Graph Time - Save
-static void build_tuning_page(lv_obj_t *page) {
+// PID:     PID Kp      - PID Ki         - PID Kd - PID only
+//          Temp Offset - Weight Offset  - Graph Time - Save
+static void build_pid_page(lv_obj_t *page) {
   mk_field_tile(page, F_KP, 0);
   mk_field_tile(page, F_KI, 1);
   mk_field_tile(page, F_KD, 2);
@@ -2639,6 +2694,8 @@ static void ui_tick(lv_timer_t *t) {
   calib_tick();
   apply_limits();
   flush_tick(d, online);
+  predict_tick(d, online);
+  opv_tick();
   photos_tick(online);
 
   // connection indicator and banner (red strip of the machine's active errors while online)
@@ -2961,7 +3018,7 @@ static void wifi_machine_tick(const MachineData &d, bool online) {
     if (strcmp(d.wifiReason, "notSet") == 0) {
       title = "Machine's own Wi-Fi";
       advice = "No Wi-Fi is set up, so the machine runs its own network, Discreet Coffee. Its password is the public default. "
-               "To join your Wi-Fi: Defaults, WI-FI, then MACHINE WI-FI.";
+               "To join your Wi-Fi: Tuning, WI-FI, then MACHINE WI-FI.";
     } else if (strcmp(d.wifiReason, "dropped") == 0) {
       title = "Your Wi-Fi dropped";
       advice = "So the machine started its own network, Discreet Coffee. Its password is the public default. "
@@ -3085,6 +3142,450 @@ static void wifi_tick(int link, const MachineData &d, bool online) {
 }
 
 // ---------------------------------------------------------------- init -----
+// ------------------------------------------ predicted weight: the cup ------
+// After a shot that stopped on predicted weight, with "ask the cup weight" on (Tuning,
+// BREW BY WEIGHT), the machine asks what the cup weighed. It starts at the weight the shot
+// aimed for; the machine puts half the difference into its trim (as the web page does).
+static lv_obj_t *g_pdOv = NULL, *g_pdAim, *g_pdVal, *g_pdDiff, *g_pdMsg;
+static float     g_pdCupG = 0, g_pdShownFor = -1;
+static bool      g_pdBusy = false;
+static uint32_t  g_pdClosedAt = 0;
+
+static void pd_show_value() {
+  char b[48];
+  snprintf(b, sizeof(b), "%.1f g", (double)g_pdCupG);
+  set_text(g_pdVal, b);
+  const float diff = roundf((g_pdCupG - g_pdShownFor) * 10.0f) / 10.0f;
+  if (fabsf(diff) < 0.05f) { set_fg(g_pdDiff, C_GREEN); set_text(g_pdDiff, "On target"); }
+  else {
+    snprintf(b, sizeof(b), "%.1f g too %s", (double)fabsf(diff), diff > 0 ? "much" : "little");
+    set_fg(g_pdDiff, C_AMBER);
+    set_text(g_pdDiff, b);
+  }
+}
+
+static void pd_step_cb(lv_event_t *e) {
+  const lv_event_code_t code = lv_event_get_code(e);
+  if (code != LV_EVENT_SHORT_CLICKED && code != LV_EVENT_LONG_PRESSED_REPEAT) return;
+  g_pdCupG += 0.5f * (float)(intptr_t)lv_event_get_user_data(e);
+  if (g_pdCupG < 0) g_pdCupG = 0;
+  pd_show_value();
+}
+
+static void pd_send_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_pdBusy) return;
+  g_pdBusy = true;
+  set_text(g_pdMsg, "Saving...");
+  net_predict_answer(g_pdCupG, (intptr_t)lv_event_get_user_data(e) == 1);
+}
+
+static void predict_build() {
+  g_pdOv = mk_overlay();
+  lv_obj_t *b = mk_card(g_pdOv, 212, 90, 600, 420);
+  lv_obj_t *t = mk_label(b, "WHAT DID THE CUP WEIGH?", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 24, 18);
+  g_pdAim = mk_label(b, "", FONT_S, C_TEXT);
+  lv_label_set_long_mode(g_pdAim, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_pdAim, 552);
+  lv_obj_set_pos(g_pdAim, 24, 50);
+  mk_btn(b, LV_SYMBOL_MINUS, 24, 120, 120, 80, C_BTN, C_TEXT, FONT_L, pd_step_cb, (void *)(intptr_t)-1);
+  g_pdVal = mk_label(b, "", FONT_XL, C_TEXT);
+  lv_obj_align(g_pdVal, LV_ALIGN_TOP_MID, 0, 132);
+  mk_btn(b, LV_SYMBOL_PLUS, 456, 120, 120, 80, C_BLUE, C_WHITE, FONT_L, pd_step_cb, (void *)(intptr_t)1);
+  g_pdDiff = mk_label(b, "", FONT_M, C_GREEN);
+  lv_obj_align(g_pdDiff, LV_ALIGN_TOP_MID, 0, 214);
+  mk_btn(b, "SAVE", 24, 256, 552, 72, C_GREEN, C_WHITE, FONT_L, pd_send_cb, (void *)(intptr_t)0);
+  mk_btn(b, "SKIP THIS SHOT", 24, 338, 260, 60, C_BTN, C_TEXT, FONT_M, pd_send_cb, (void *)(intptr_t)1);
+  g_pdMsg = mk_label(b, "", FONT_S, C_DIM);
+  lv_label_set_long_mode(g_pdMsg, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_pdMsg, 280);
+  lv_obj_set_pos(g_pdMsg, 300, 344);
+}
+
+static void predict_tick(const MachineData &d, bool online) {
+  if (!g_pdOv) return;
+  float change = 0;
+  char m[96];
+  const int st = net_predict_status(&change, m, sizeof(m));
+  if (g_pdBusy && st == PRED_OK) {
+    g_pdBusy = false;
+    net_predict_clear();
+    set_shown(g_pdOv, false);
+    g_pdShownFor = -1;
+    g_pdClosedAt = lv_tick_get();
+    return;
+  }
+  if (g_pdBusy && st == PRED_FAILED) {
+    g_pdBusy = false;
+    net_predict_clear();
+    char b[128];
+    snprintf(b, sizeof(b), "Not saved: %s", m);
+    set_fg(g_pdMsg, C_RED);
+    set_text(g_pdMsg, b);
+  }
+  if (g_pdBusy) return;
+  // shown while the machine asks (not mid-shot); a moment after an answer, so the old question isn't shown again
+  const bool ask = online && d.predictAsk && !d.brewOn && lv_tick_elaps(g_pdClosedAt) > 1500;
+  if (!ask) { set_shown(g_pdOv, false); g_pdShownFor = -1; return; }
+  if (g_pdShownFor == d.predictAskTargetG && !lv_obj_has_flag(g_pdOv, LV_OBJ_FLAG_HIDDEN)) return;
+  g_pdShownFor = d.predictAskTargetG;
+  g_pdCupG = roundf(d.predictAskTargetG * 10.0f) / 10.0f;
+  char b[160];
+  snprintf(b, sizeof(b), "The shot aimed for %.1f g. Weigh what is in the cup (not the cup itself) and set it here.", (double)d.predictAskTargetG);
+  set_text(g_pdAim, b);
+  set_fg(g_pdMsg, C_DIM);
+  set_text(g_pdMsg, "");
+  pd_show_value();
+  set_shown(g_pdOv, true);
+}
+
+// ----------------------------------------- the pressure sensor / OPV check ----
+// The machine's opv_check (machine V2.3.7), the same as its web page opv.html:
+//   I KNOW MY OPV: set it, START, brew switch on; it stops 1 bar past it and asks
+//                  "did you see water?" (no: one more run 2 bar past).
+//   NOT SURE:      START, brew switch on, tap WATER when water drips from the OPV's pipe:
+//                  the machine works out the pressure it opened at.
+// A full-screen card: the controls on the left, the pressure graph on the right.
+#define OPV_MIN_BAR   6.0f
+#define OPV_MAX_BAR  12.0f      // Skorch: 12 bar is the highest OPV fitted
+#define OPV_PTS      300        // graph points (a reading every 0.2 s at most)
+enum { OPV_NEXT_NONE = 0, OPV_NEXT_AGAIN, OPV_NEXT_USE, OPV_NEXT_FIND };
+static lv_obj_t *g_opvOv = NULL, *g_opvKnownBtn, *g_opvUnsureBtn, *g_opvRow, *g_opvVal, *g_opvHint;
+static lv_obj_t *g_opvStatus, *g_opvWater, *g_opvAsk, *g_opvResult, *g_opvNext, *g_opvNow, *g_opvChart;
+static lv_chart_series_t *g_opvSerP, *g_opvSerOpv, *g_opvSerTarget, *g_opvSerLine;
+static bool      g_opvKnown = true, g_opvSynced = false;
+static float     g_opvBar = 12.0f;
+static int       g_opvRowsSeen = 0, g_opvPts = 0, g_opvLastT = -100;
+static int       g_opvNextKind = OPV_NEXT_NONE;
+static float     g_opvNextBar = 12.0f, g_opvNextAbove = 1.0f;
+static bool      g_opvPosting = false;
+static char      g_opvNote[128] = "";      // a note of the screen's own over the machine's message, for 4 s
+static uint32_t  g_opvNoteAt = 0;
+static void opv_note(const char *s) { snprintf(g_opvNote, sizeof(g_opvNote), "%s", s); g_opvNoteAt = lv_tick_get(); }
+
+static void opv_show_mode() {
+  set_bg(g_opvKnownBtn, g_opvKnown ? C_BLUE : C_BTN);
+  set_fg(btn_label(g_opvKnownBtn), g_opvKnown ? C_WHITE : C_TEXT);
+  set_bg(g_opvUnsureBtn, g_opvKnown ? C_BTN : C_BLUE);
+  set_fg(btn_label(g_opvUnsureBtn), g_opvKnown ? C_TEXT : C_WHITE);
+  set_shown(g_opvRow, g_opvKnown);
+  set_shown(g_opvHint, !g_opvKnown);
+  char b[24];
+  if (fabsf(g_opvBar - roundf(g_opvBar)) < 0.05f) snprintf(b, sizeof(b), "%.0f bar", (double)g_opvBar);
+  else                                            snprintf(b, sizeof(b), "%.1f bar", (double)g_opvBar);
+  set_text(g_opvVal, b);
+}
+
+static void opv_send(const char *json) {
+  g_opvPosting = true;
+  net_opv_post(json);
+}
+
+static void opv_start(float bar, float above) {
+  char j[96];
+  if (g_opvKnown) snprintf(j, sizeof(j), "{\"action\":\"start\",\"opvBar\":%.1f,\"known\":true,\"aboveBar\":%.0f}", (double)bar, (double)above);
+  else            snprintf(j, sizeof(j), "{\"action\":\"start\",\"known\":false}");
+  opv_send(j);
+}
+
+static void opv_mode_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  g_opvKnown = (intptr_t)lv_event_get_user_data(e) == 1;
+  opv_show_mode();
+}
+
+static void opv_step_cb(lv_event_t *e) {
+  const lv_event_code_t code = lv_event_get_code(e);
+  if (code != LV_EVENT_SHORT_CLICKED && code != LV_EVENT_LONG_PRESSED_REPEAT) return;
+  g_opvBar += 0.5f * (float)(intptr_t)lv_event_get_user_data(e);
+  if (g_opvBar < OPV_MIN_BAR) g_opvBar = OPV_MIN_BAR;
+  if (g_opvBar > OPV_MAX_BAR) g_opvBar = OPV_MAX_BAR;
+  opv_show_mode();
+}
+
+static void opv_btn_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  switch ((intptr_t)lv_event_get_user_data(e)) {
+    case 0: opv_start(g_opvBar, 1.0f); break;                                         // START
+    case 1: opv_send("{\"action\":\"stop\"}"); break;                                  // STOP
+    case 2: set_shown(g_opvWater, false); opv_send("{\"action\":\"water\"}"); break;   // WATER
+    case 3: opv_send("{\"action\":\"answer\",\"water\":true}"); break;                // YES
+    case 4: opv_send("{\"action\":\"answer\",\"water\":false}"); break;               // NO
+    case 5:                                                                           // the result's button
+      if (g_opvNextKind == OPV_NEXT_AGAIN) { g_opvBar = g_opvNextBar; opv_show_mode(); opv_start(g_opvNextBar, g_opvNextAbove); }
+      else if (g_opvNextKind == OPV_NEXT_USE) { g_opvKnown = true; g_opvBar = g_opvNextBar; opv_show_mode(); opv_note("Brew switch off, then START to check it"); }
+      else if (g_opvNextKind == OPV_NEXT_FIND) { g_opvKnown = false; opv_show_mode(); opv_note("Brew switch off, then START"); }
+      break;
+  }
+}
+
+static void opv_close_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  OpvState s;
+  if (net_opv_get(s) && (s.armed || !strcmp(s.phase, "flush") || !strcmp(s.phase, "dump") ||
+                         !strcmp(s.phase, "settle") || !strcmp(s.phase, "climb"))) {
+    net_opv_post("{\"action\":\"stop\"}");        // never leave the pump running behind a closed card
+  }
+  net_opv_watch(false);
+  set_shown(g_opvOv, false);
+}
+
+static void opv_chart_clear() {
+  lv_chart_set_all_value(g_opvChart, g_opvSerP, LV_CHART_POINT_NONE);
+  lv_chart_set_all_value(g_opvChart, g_opvSerOpv, LV_CHART_POINT_NONE);
+  lv_chart_set_all_value(g_opvChart, g_opvSerTarget, LV_CHART_POINT_NONE);
+  lv_chart_set_all_value(g_opvChart, g_opvSerLine, LV_CHART_POINT_NONE);
+  g_opvPts = 0;
+  g_opvRowsSeen = 0;
+  g_opvLastT = -100;
+}
+
+static void opv_open() {
+  if (!g_opvOv) return;
+  g_opvNote[0] = 0;
+  g_opvSynced = false;
+  opv_chart_clear();
+  lv_chart_refresh(g_opvChart);
+  set_text(g_opvStatus, "Looking for the machine...");
+  set_shown(g_opvWater, false);
+  set_shown(g_opvAsk, false);
+  set_shown(g_opvResult, false);
+  set_shown(g_opvNext, false);
+  opv_show_mode();
+  net_opv_watch(true);
+  set_shown(g_opvOv, true);
+}
+
+static void opv_build() {
+  g_opvOv = lv_obj_create(lv_layer_top());
+  lv_obj_set_pos(g_opvOv, 0, 0);
+  lv_obj_set_size(g_opvOv, SCR_W, SCR_H);
+  lv_obj_set_style_bg_color(g_opvOv, C_BG, 0);
+  lv_obj_set_style_bg_opa(g_opvOv, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(g_opvOv, 0, 0);
+  lv_obj_set_style_radius(g_opvOv, 0, 0);
+  lv_obj_set_style_pad_all(g_opvOv, 0, 0);
+  lv_obj_clear_flag(g_opvOv, LV_OBJ_FLAG_SCROLLABLE);
+
+  // the controls
+  lv_obj_t *c = mk_card(g_opvOv, 16, 16, 400, 568);
+  lv_obj_t *t = mk_label(c, "PRESSURE SENSOR / OPV", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  g_opvKnownBtn  = mk_btn(c, "I KNOW MY OPV", 16, 42, 180, 56, C_BLUE, C_WHITE, FONT_S, opv_mode_cb, (void *)(intptr_t)1);
+  g_opvUnsureBtn = mk_btn(c, "NOT SURE", 204, 42, 180, 56, C_BTN, C_TEXT, FONT_S, opv_mode_cb, (void *)(intptr_t)0);
+  g_opvRow = lv_obj_create(c);                              // - 12 bar +
+  lv_obj_set_pos(g_opvRow, 16, 108);
+  lv_obj_set_size(g_opvRow, 368, 68);
+  lv_obj_set_style_bg_opa(g_opvRow, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(g_opvRow, 0, 0);
+  lv_obj_set_style_pad_all(g_opvRow, 0, 0);
+  lv_obj_clear_flag(g_opvRow, LV_OBJ_FLAG_SCROLLABLE);
+  mk_btn(g_opvRow, LV_SYMBOL_MINUS, 0, 0, 90, 68, C_BTN, C_TEXT, FONT_L, opv_step_cb, (void *)(intptr_t)-1);
+  g_opvVal = mk_label(g_opvRow, "12 bar", FONT_L, C_TEXT);
+  lv_obj_align(g_opvVal, LV_ALIGN_CENTER, 0, 0);
+  mk_btn(g_opvRow, LV_SYMBOL_PLUS, 278, 0, 90, 68, C_BLUE, C_WHITE, FONT_L, opv_step_cb, (void *)(intptr_t)1);
+  g_opvHint = mk_label(c, "We'll find it. Tap WATER the moment\nwater drips from the OPV's pipe.", FONT_S, C_TEXT);
+  lv_obj_set_style_text_align(g_opvHint, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(g_opvHint, LV_ALIGN_TOP_MID, 0, 118);
+  lv_obj_t *w = mk_label(c, "Blind basket in. Lift the OPV's pipe in the\ntank above the water line, to see the water.", FONT_XS, C_AMBER);
+  lv_obj_set_style_text_align(w, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(w, LV_ALIGN_TOP_MID, 0, 186);
+  mk_btn(c, "START", 16, 232, 180, 68, C_GREEN, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)0);
+  mk_btn(c, "STOP", 204, 232, 180, 68, C_RED, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)1);
+  g_opvStatus = mk_label(c, "", FONT_S, C_TEXT);
+  lv_label_set_long_mode(g_opvStatus, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_opvStatus, 368);
+  lv_obj_set_style_text_align(g_opvStatus, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(g_opvStatus, 16, 312);
+  // what comes next, in one place: WATER (not sure, climbing), the question (known), or the result
+  g_opvWater = mk_btn(c, "WATER", 16, 372, 368, 170, C_BLUE, C_WHITE, FONT_XL, opv_btn_cb, (void *)(intptr_t)2);
+  g_opvAsk = lv_obj_create(c);
+  lv_obj_set_pos(g_opvAsk, 16, 372);
+  lv_obj_set_size(g_opvAsk, 368, 170);
+  lv_obj_set_style_bg_opa(g_opvAsk, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(g_opvAsk, 0, 0);
+  lv_obj_set_style_pad_all(g_opvAsk, 0, 0);
+  lv_obj_clear_flag(g_opvAsk, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_t *q = mk_label(g_opvAsk, "DID YOU SEE WATER FROM THE OPV?", FONT_S, C_DIM);
+  lv_obj_align(q, LV_ALIGN_TOP_MID, 0, 8);
+  mk_btn(g_opvAsk, "YES", 0, 50, 180, 110, C_GREEN, C_WHITE, FONT_L, opv_btn_cb, (void *)(intptr_t)3);
+  mk_btn(g_opvAsk, "NO", 188, 50, 180, 110, C_RED, C_WHITE, FONT_L, opv_btn_cb, (void *)(intptr_t)4);
+  g_opvResult = mk_label(c, "", FONT_S, C_TEXT);
+  lv_label_set_long_mode(g_opvResult, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_opvResult, 368);
+  lv_obj_set_pos(g_opvResult, 16, 372);
+  g_opvNext = mk_btn(c, "", 16, 484, 368, 64, C_BLUE, C_WHITE, FONT_S, opv_btn_cb, (void *)(intptr_t)5);
+
+  // the graph: 0 to 16 bar over 60 s (x in tenths of a second, y in tenths of a bar)
+  lv_obj_t *g = mk_card(g_opvOv, 432, 16, 576, 568);
+  lv_obj_t *gt = mk_label(g, "PRESSURE  bar", FONT_S, C_DIM);
+  lv_obj_set_pos(gt, 16, 12);
+  mk_btn(g, "CLOSE", 436, 10, 124, 52, C_BTN, C_TEXT, FONT_M, opv_close_cb, NULL);
+  g_opvChart = lv_chart_create(g);
+  lv_obj_set_pos(g_opvChart, 48, 74);
+  lv_obj_set_size(g_opvChart, 512, 430);
+  lv_chart_set_type(g_opvChart, LV_CHART_TYPE_SCATTER);
+  lv_chart_set_point_count(g_opvChart, OPV_PTS);
+  lv_chart_set_range(g_opvChart, LV_CHART_AXIS_PRIMARY_X, 0, 600);
+  lv_chart_set_range(g_opvChart, LV_CHART_AXIS_PRIMARY_Y, 0, 160);
+  lv_chart_set_div_line_count(g_opvChart, 5, 7);
+  lv_obj_set_style_bg_opa(g_opvChart, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(g_opvChart, 0, 0);
+  lv_obj_set_style_line_color(g_opvChart, C_TRACK, LV_PART_MAIN);
+  lv_obj_set_style_size(g_opvChart, 0, LV_PART_INDICATOR);              // lines, no dots
+  lv_obj_set_style_line_width(g_opvChart, 3, LV_PART_ITEMS);
+  g_opvSerOpv    = lv_chart_add_series(g_opvChart, C_RED, LV_CHART_AXIS_PRIMARY_Y);
+  g_opvSerTarget = lv_chart_add_series(g_opvChart, C_AMBER, LV_CHART_AXIS_PRIMARY_Y);
+  g_opvSerLine   = lv_chart_add_series(g_opvChart, C_TEAL, LV_CHART_AXIS_PRIMARY_Y);
+  g_opvSerP      = lv_chart_add_series(g_opvChart, C_BLUE, LV_CHART_AXIS_PRIMARY_Y);
+  for (int b = 0; b <= 16; b += 4) {                        // the bar scale on the left
+    char s[4];
+    snprintf(s, sizeof(s), "%d", b);
+    lv_obj_t *l = mk_label(g, s, FONT_XS, C_DIM);
+    lv_obj_set_pos(l, 18, 74 + 430 - b * 430 / 16 - 9);
+  }
+  lv_obj_t *xl = mk_label(g, "0 s                       30 s                      60 s", FONT_XS, C_DIM);
+  lv_obj_set_pos(xl, 48, 508);
+  g_opvNow = mk_label(g, "", FONT_S, C_TEXT);
+  lv_obj_set_pos(g_opvNow, 16, 534);
+  opv_chart_clear();
+  lv_obj_add_flag(g_opvOv, LV_OBJ_FLAG_HIDDEN);
+}
+
+// The result and the next step, from the last check and its answer (as opv_page.js).
+static void opv_result(const OpvState &s, char *out, size_t n, lv_color_t *col) {
+  out[0] = 0;
+  *col = C_TEXT;
+  g_opvNextKind = OPV_NEXT_NONE;
+  const char *spring = " This mod needs a 12 bar spring, so pressure profiles can go past 9 bar.";
+  const double t = s.targetBar, o = s.opvBar;
+  if (!strcmp(s.result, "noDrop")) { *col = C_RED; snprintf(out, n, "The pressure did not drop after the flush. This check needs the valve relay (version 2 board)."); return; }
+  if (!strcmp(s.result, "stopped")) { snprintf(out, n, "Stopped before the end."); return; }
+  if (!s.known) {
+    if (!strcmp(s.result, "water")) {
+      const float b = s.foundBar;
+      *col = C_GREEN;
+      snprintf(out, n, "Your OPV opens at about %.1f bar.%s", (double)b, b < 11 ? spring : b > 13 ? " Higher than the usual 12 bar spring." : "");
+      g_opvNextKind = OPV_NEXT_USE;
+      g_opvNextBar = fminf(OPV_MAX_BAR, fmaxf(OPV_MIN_BAR, roundf(b * 2) / 2));
+    } else if (!strcmp(s.result, "target")) {
+      *col = C_RED;
+      snprintf(out, n, "No water by %.0f bar (predicted). Your OPV is set higher than that, likely the original spring (12 to 15 bar).%s", t, spring);
+    } else if (!strcmp(s.result, "notReached")) {
+      snprintf(out, n, "No tap in 30 s. The pressure levelled at %.1f bar: if water was coming out, that is about your OPV.", (double)s.stopBar);
+      g_opvNextKind = OPV_NEXT_USE;
+      g_opvNextBar = fminf(OPV_MAX_BAR, fmaxf(OPV_MIN_BAR, roundf(s.stopBar * 2) / 2));
+    }
+    return;
+  }
+  if (!s.answer) return;
+  const bool yes = s.answer == 1;
+  if (!strcmp(s.result, "notReached")) {
+    if (yes) snprintf(out, n, "The OPV opened by %.1f bar on the sensor, below the target.", (double)s.stopBar);
+    else { *col = C_RED; snprintf(out, n, "The pump could not get past %.1f bar. Check the blind basket is locked in, and try again.", (double)s.stopBar); }
+    return;
+  }
+  if (s.aboveBar < 2) {
+    if (yes) { *col = C_GREEN; snprintf(out, n, "The sensor reads right. Water by %.1f bar%s, just past your %.1f bar OPV.", t, s.predicted ? " (predicted)" : "", o); }
+    else {
+      *col = C_RED;
+      snprintf(out, n, "No water by %.1f bar. Try once more, going 1 bar further. Brew switch off first.", t);
+      g_opvNextKind = OPV_NEXT_AGAIN; g_opvNextBar = s.opvBar; g_opvNextAbove = 2;
+    }
+    return;
+  }
+  if (yes) { *col = C_GREEN; snprintf(out, n, "Water between %.1f and %.1f bar. The sensor reads about 1 bar high, or your OPV is set a little higher than %.1f bar.", o + 1, t, o); }
+  else {
+    *col = C_RED;
+    snprintf(out, n, "No water even at %.1f bar. Are you sure your OPV is %.1f bar? Try NOT SURE to find it.", t, o);
+    g_opvNextKind = OPV_NEXT_FIND;
+  }
+}
+
+// Puts the 2-point line from (x0, y0) to (x1, y1) on a series (tenths of a second and of a bar).
+static void opv_seg(lv_chart_series_t *ser, int x0, float y0, int x1, float y1) {
+  lv_chart_set_all_value(g_opvChart, ser, LV_CHART_POINT_NONE);
+  lv_chart_set_value_by_id2(g_opvChart, ser, 0, x0, (lv_coord_t)lroundf(fminf(160, fmaxf(0, y0 * 10))));
+  lv_chart_set_value_by_id2(g_opvChart, ser, 1, x1, (lv_coord_t)lroundf(fminf(160, fmaxf(0, y1 * 10))));
+}
+
+static void opv_tick() {
+  if (!g_opvOv || lv_obj_has_flag(g_opvOv, LV_OBJ_FLAG_HIDDEN)) return;
+  char m[96];
+  if (g_opvPosting) {
+    const int ps = net_opv_post_status(m, sizeof(m));
+    if (ps == PRED_FAILED) { char b[128]; snprintf(b, sizeof(b), "Not done: %s", m); opv_note(b); g_opvPosting = false; }
+    else if (ps != PRED_OK) return;
+    else g_opvPosting = false;
+  }
+  OpvState s;
+  if (!net_opv_get(s)) return;
+  if (!g_opvSynced) {                              // start from the last check's settings
+    g_opvSynced = true;
+    g_opvKnown = s.known;
+    if (s.opvBar >= OPV_MIN_BAR && s.opvBar <= OPV_MAX_BAR) g_opvBar = s.opvBar;
+    opv_show_mode();
+  }
+  const bool running = !strcmp(s.phase, "flush") || !strcmp(s.phase, "dump") || !strcmp(s.phase, "settle") || !strcmp(s.phase, "climb");
+  if (g_opvNote[0] && lv_tick_elaps(g_opvNoteAt) < 4000) set_text(g_opvStatus, g_opvNote);
+  else set_text(g_opvStatus, s.message[0] ? s.message : (s.armed ? "" : "Blind basket in, then START"));
+  char b[300];
+  snprintf(b, sizeof(b), running ? "Brew switch %s    %.1f bar" : "Brew switch %s", s.brewSwitchOn ? "on" : "off", (double)s.pressureBar);
+  set_text(g_opvNow, b);
+
+  const bool climbing = !strcmp(s.phase, "climb");
+  const bool asking = (!strcmp(s.phase, "hold") || !strcmp(s.phase, "done")) && s.known && s.answer == 0 &&
+                      (!strcmp(s.result, "target") || !strcmp(s.result, "notReached"));
+  lv_color_t col;
+  opv_result(s, b, sizeof(b), &col);
+  set_shown(g_opvWater, climbing && !s.known);
+  set_shown(g_opvAsk, asking);
+  set_shown(g_opvResult, !asking && b[0]);
+  if (b[0]) { set_text(g_opvResult, b); set_fg(g_opvResult, col); }
+  set_shown(g_opvNext, !asking && g_opvNextKind != OPV_NEXT_NONE);
+  if (g_opvNextKind != OPV_NEXT_NONE) {
+    char lbl[40];
+    if (g_opvNextKind == OPV_NEXT_AGAIN)    snprintf(lbl, sizeof(lbl), "GO 1 BAR FURTHER");
+    else if (g_opvNextKind == OPV_NEXT_USE) snprintf(lbl, sizeof(lbl), "USE %.1f BAR AS MY OPV", (double)g_opvNextBar);
+    else                                    snprintf(lbl, sizeof(lbl), "NOT SURE: FIND MY OPV");
+    set_text(btn_label(g_opvNext), lbl);
+  }
+
+  // the graph: new readings, one every 0.2 s at most
+  if (s.rowCount < g_opvRowsSeen) opv_chart_clear();          // a new run
+  bool changed = false;
+  int16_t tt[64], bb[64];
+  for (;;) {
+    const int got = net_opv_rows(g_opvRowsSeen, tt, bb, 64);
+    if (got <= 0) break;
+    for (int i = 0; i < got; i++) {
+      if (tt[i] - g_opvLastT < 2 || g_opvPts >= OPV_PTS || tt[i] > 600) continue;
+      lv_chart_set_value_by_id2(g_opvChart, g_opvSerP, g_opvPts++, tt[i], bb[i] > 160 ? 160 : bb[i]);
+      g_opvLastT = tt[i];
+      changed = true;
+    }
+    g_opvRowsSeen += got;
+  }
+  // the OPV and target lines, and the rise at 150 carried on past what the sensor reads
+  static float lastOpv = -1, lastTarget = -1, lastSlope = -1;
+  static int32_t lastStop = -2;
+  const float opvLine = s.known ? s.opvBar : (!strcmp(s.result, "water") ? s.foundBar : 0);
+  if (changed || opvLine != lastOpv || s.targetBar != lastTarget || s.lineSlope != lastSlope || s.stopMs != lastStop) {
+    lastOpv = opvLine; lastTarget = s.targetBar; lastSlope = s.lineSlope; lastStop = s.stopMs;
+    if (opvLine > 0) opv_seg(g_opvSerOpv, 0, opvLine, 600, opvLine);
+    else lv_chart_set_all_value(g_opvChart, g_opvSerOpv, LV_CHART_POINT_NONE);
+    opv_seg(g_opvSerTarget, 0, s.targetBar, 600, s.targetBar);
+    if (s.lineSlope > 0 && s.climbMs >= 0) {
+      const float a = s.climbMs / 1000.0f;
+      const float e = (s.stopMs >= 0 ? s.stopMs / 1000.0f : g_opvLastT / 10.0f);
+      if (e > a) opv_seg(g_opvSerLine, (int)(a * 10), s.lineSlope * a + s.lineAt0, (int)(e * 10), s.lineSlope * e + s.lineAt0);
+    } else {
+      lv_chart_set_all_value(g_opvChart, g_opvSerLine, LV_CHART_POINT_NONE);
+    }
+    lv_chart_refresh(g_opvChart);
+  }
+}
+
 void ui_init() {
   g_graphSecs = load_graph_secs();                // before the graph is created
   g_dark = load_dark();                           // before anything is drawn
@@ -3116,6 +3617,8 @@ void ui_init() {
   lv_obj_add_event_cb(g_banner, banner_cb, LV_EVENT_CLICKED, NULL);
 
   flush_build();     // under the alert pop-ups, so an error still shows on top
+  predict_build();   // the same: under the alerts
+  opv_build();
   alerts_build();
 
   show_page(0);

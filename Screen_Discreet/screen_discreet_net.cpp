@@ -105,6 +105,9 @@ static bool pollValues() {
   d.weightoffset     = set["weightOffsetG"] | 0.0f;
   d.scaleOn          = doc["scaleOn"] | false;
   d.steaming         = doc["steaming"] | false;
+  JsonObject ask     = doc["predictAsk"];
+  d.predictAsk       = ask["pending"] | false;
+  d.predictAskTargetG = ask["targetG"] | 0.0f;
   const char* src    = doc["scaleSource"] | "";
   d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : strcmp(src, "predict") == 0 ? 3 : 0;
   d.weightOn         = doc["weightOn"] | true;
@@ -254,6 +257,7 @@ static void loadConfig() {
   c.steamSetpoint = doc["steamTempC"] | 0.0f;
   c.weightOffset  = doc["weightOffsetG"] | 0.0f;
   c.PIDonly       = doc["pidOnly"] | false;
+  c.predictTune   = doc["predictTune"] | false;
   c.setpoint      = doc["brewTempC"] | liveSetpoint;
   c.targetWeight  = doc["targetWeightG"] | liveTarget;
   c.loaded        = true;
@@ -280,6 +284,7 @@ static void saveConfig() {
   doc["steamTempC"]    = c.steamSetpoint;
   doc["weightOffsetG"] = c.weightOffset;
   doc["pidOnly"]       = c.PIDonly;
+  doc["predictTune"]   = c.predictTune;
   doc["brewTempC"]     = (int)lroundf(c.setpoint);       // default brew temp
   doc["targetWeightG"] = (int)lroundf(c.targetWeight);   // default brew weight
 
@@ -483,6 +488,119 @@ static void processCalibration() {
   if (strcmp(state, "done") == 0)        setCal(CAL_DONE, message);
   else if (strcmp(state, "failed") == 0) setCal(CAL_FAILED, message);
   else if (millis() - g_calStartedAt > 10000) setCal(CAL_FAILED, "took too long");
+}
+
+// ------------------------------------------------ predicted weight tuning ----
+static volatile bool g_predReq = false;
+static float         g_predCupG = 0;
+static bool          g_predSkip = false;
+static volatile int  g_predState = PRED_IDLE;
+static float         g_predChangeG = 0;
+static char          g_predMessage[96] = "";
+
+static void processPredict() {
+  if (!g_predReq) return;
+  g_predReq = false;
+  JsonDocument doc;
+  if (g_predSkip) doc["skip"] = true;
+  else            doc["cupG"] = roundf(g_predCupG * 10.0f) / 10.0f;
+  String json, body;
+  serializeJson(doc, json);
+  const int code = httpRequest("POST", "/api/predict", &json, &body);
+  JsonDocument r;
+  const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+  lock();
+  if (code == 200) {
+    g_predState = PRED_OK;
+    g_predChangeG = parsed ? (r["changeG"] | 0.0f) : 0.0f;
+    g_predMessage[0] = 0;
+  } else {
+    g_predState = PRED_FAILED;
+    copyText(g_predMessage, sizeof(g_predMessage), parsed ? (r["error"] | "the machine did not answer") : "the machine did not answer");
+  }
+  unlock();
+  pollValues();                                  // the question goes away straight away
+}
+
+// ------------------------------------------------- the OPV check ----
+#define OPV_POLL_MS 400
+static volatile bool g_opvWatch = false;
+static uint32_t      g_opvLastPoll = 0;
+static OpvState      g_opv;
+static int16_t*      g_opvT = nullptr;           // OPV_ROWS_MAX each, in PSRAM when there is some
+static int16_t*      g_opvB = nullptr;
+static volatile bool g_opvPostReq = false;
+static char          g_opvPostJson[96] = "";
+static volatile int  g_opvPostState = PRED_IDLE;
+static char          g_opvPostMessage[96] = "";
+
+static void pollOpv() {
+  if (!g_opvT) {
+    g_opvT = (int16_t*)ps_malloc(OPV_ROWS_MAX * sizeof(int16_t));
+    g_opvB = (int16_t*)ps_malloc(OPV_ROWS_MAX * sizeof(int16_t));
+    if (!g_opvT || !g_opvB) return;
+  }
+  int have;
+  lock(); have = g_opv.rowCount; unlock();
+  String body;
+  if (!httpGet("/api/opvcheck?from=" + String(have), body)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return;
+  OpvState s;
+  s.valid        = true;
+  s.armed        = doc["armed"] | false;
+  s.known        = doc["known"] | true;
+  s.predicted    = doc["predicted"] | false;
+  s.brewSwitchOn = doc["brewSwitchOn"] | false;
+  copyText(s.phase, sizeof(s.phase), doc["phase"] | "");
+  copyText(s.result, sizeof(s.result), doc["result"] | "");
+  copyText(s.message, sizeof(s.message), doc["message"] | "");
+  s.opvBar      = doc["opvBar"] | 12.0f;
+  s.aboveBar    = doc["aboveBar"] | 1.0f;
+  s.targetBar   = doc["targetBar"] | 13.0f;
+  s.stopBar     = doc["stopBar"] | 0.0f;
+  s.foundBar    = doc["foundBar"] | 0.0f;
+  s.pressureBar = doc["pressureBar"] | 0.0f;
+  s.lineSlope   = doc["lineSlope"] | 0.0f;
+  s.lineAt0     = doc["lineAt0"] | 0.0f;
+  s.climbMs     = doc["climbMs"] | -1;
+  s.stopMs      = doc["stopMs"] | -1;
+  s.tapMs       = doc["tapMs"] | -1;
+  s.answer      = doc["answer"] | 0;
+  const int machineRows = doc["rowCount"] | 0;
+  lock();
+  if (machineRows < have) {
+    s.rowCount = 0;                               // a new run: read it again from the start
+  } else {
+    int n = have;
+    for (JsonArray r : doc["rows"].as<JsonArray>()) {
+      if (n >= OPV_ROWS_MAX) break;
+      g_opvT[n] = (int16_t)lroundf((r[0] | 0.0f) * 10.0f);
+      g_opvB[n] = (int16_t)lroundf((r[1] | 0.0f) * 10.0f);
+      n++;
+    }
+    s.rowCount = n;
+  }
+  g_opv = s;
+  unlock();
+}
+
+static void processOpv() {
+  if (g_opvPostReq) {
+    g_opvPostReq = false;
+    String json = g_opvPostJson, body;
+    const int code = httpRequest("POST", "/api/opvcheck", &json, &body);
+    JsonDocument r;
+    const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+    lock();
+    g_opvPostState = code == 200 ? PRED_OK : PRED_FAILED;
+    copyText(g_opvPostMessage, sizeof(g_opvPostMessage), code == 200 ? "" : parsed ? (r["error"] | "the machine did not answer") : "the machine did not answer");
+    unlock();
+    g_opvLastPoll = 0;                            // show the answer straight away
+  }
+  if (!g_opvWatch || millis() - g_opvLastPoll < OPV_POLL_MS) return;
+  g_opvLastPoll = millis();
+  pollOpv();
 }
 
 // ----------------------------------------------------------- connection ----
@@ -749,6 +867,8 @@ static void netTask(void*) {
     processMachineWifi();
     processProfiles();
     processCalibration();
+    processPredict();
+    processOpv();
 
     if (!g_limitsLoaded && millis() - g_limitsTriedAt > 5000) { g_limitsTriedAt = millis(); loadLimits(); }
     if (g_cfgLoadRequested) { g_cfgLoadRequested = false; loadConfig(); }
@@ -1005,6 +1125,65 @@ int net_calibration_status(char* message, size_t n) {
   lock();
   int s = g_calState;
   if (message && n) copyText(message, n, g_calMessage);
+  unlock();
+  return s;
+}
+
+// ---- predicted weight tuning ----
+void net_predict_answer(float cupG, bool skip) {
+  lock();
+  g_predCupG = cupG;
+  g_predSkip = skip;
+  g_predState = PRED_SENDING;
+  unlock();
+  g_predReq = true;
+}
+
+int net_predict_status(float* changeG, char* message, size_t n) {
+  lock();
+  const int s = g_predState;
+  if (changeG) *changeG = g_predChangeG;
+  if (message && n) copyText(message, n, g_predMessage);
+  unlock();
+  return s;
+}
+
+void net_predict_clear() { lock(); g_predState = PRED_IDLE; unlock(); }
+
+// ---- the OPV check ----
+void net_opv_watch(bool on) {
+  if (on && !g_opvWatch) { lock(); g_opv = OpvState(); unlock(); g_opvLastPoll = 0; }
+  g_opvWatch = on;
+}
+
+bool net_opv_get(OpvState& out) {
+  lock();
+  out = g_opv;
+  unlock();
+  return out.valid;
+}
+
+int net_opv_rows(int from, int16_t* tDs, int16_t* bar10, int max) {
+  lock();
+  int n = 0;
+  if (g_opvT) for (int i = from; i < g_opv.rowCount && n < max; i++, n++) { tDs[n] = g_opvT[i]; bar10[n] = g_opvB[i]; }
+  unlock();
+  return n;
+}
+
+void net_opv_post(const char* json) {
+  lock();
+  copyText(g_opvPostJson, sizeof(g_opvPostJson), json);
+  g_opvPostState = PRED_SENDING;
+  g_opvPostMessage[0] = 0;
+  unlock();
+  g_opvPostReq = true;
+}
+
+int net_opv_post_status(char* message, size_t n) {
+  lock();
+  const int s = g_opvPostState;
+  if (message && n) copyText(message, n, g_opvPostMessage);
   unlock();
   return s;
 }

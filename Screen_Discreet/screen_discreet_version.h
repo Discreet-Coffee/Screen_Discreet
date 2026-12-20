@@ -6,4 +6,4 @@
 // ============================================================================
 #pragma once
 
-#define SCREEN_VERSION "V1.4.6"
+#define SCREEN_VERSION "V1.4.7"

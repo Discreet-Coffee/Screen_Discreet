@@ -13,6 +13,8 @@
 //   /api/profiles, /api/profile, /api/profiles/select     pressure profiles
 //   POST /api/calibrate, GET /api/calibration            load cell calibration
 //   POST /api/wifi      new Wi-Fi details for the machine (MACHINE WI-FI)
+//   GET/POST /api/opvcheck   the pressure sensor / OPV check (Tuning > OPV, machine V2.3.7)
+//   POST /api/predict   what the cup weighed after a predicted shot (machine V2.3.0)
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -32,6 +34,10 @@ struct MachineData {
   bool     flushMode = false;     // flush mode: the brew switch just runs the pump
   bool     brewOn = false;        // the brew switch is on
   bool     steaming = false;
+  // predicted weight tuning (machine V2.3.0): after a predicted shot with "ask the cup weight"
+  // on, the machine waits for what the cup weighed (net_predict_answer)
+  bool     predictAsk = false;
+  float    predictAskTargetG = 0;
   // pressure profile: the selected one ("" = Classic), and during a profile shot the
   // step running (1-based, 0 otherwise), how many steps, and the target pressure now
   char     profileName[41] = "";
@@ -60,6 +66,7 @@ struct MachineConfig {
   float    offset = 0, steamSetpoint = 0, weightOffset = 0;
   float    setpoint = 0, targetWeight = 0;   // saved defaults: brew temp and brew weight
   bool     PIDonly = false;
+  bool     predictTune = false;  // ask the cup weight after each predicted shot (machine V2.3.0)
 };
 
 // ---- alerts (/api/alerts) ----
@@ -191,3 +198,32 @@ struct MachineLimits {
   float profileMaxWeightG = 100;        // stop weight and "until weight"
 };
 bool net_get_limits(MachineLimits& out, uint32_t lastVersion);   // true (and filled) if newer
+
+// ---- predicted weight tuning (/api/predict, machine V2.3.0) ----
+// The answer to "what did the cup weigh?" (MachineData.predictAsk), or skip this shot.
+enum { PRED_IDLE = 0, PRED_SENDING = 1, PRED_OK = 2, PRED_FAILED = 3 };
+void net_predict_answer(float cupG, bool skip);
+int  net_predict_status(float* changeG, char* message, size_t n);   // PRED_..., the trim change, the machine's reason
+void net_predict_clear();
+
+// ---- the pressure sensor / OPV check (/api/opvcheck, machine V2.3.7) ----
+// Read only while the check's screen is open (net_opv_watch). Readings: tenths of a second
+// since the brew switch went on, and the pressure in tenths of a bar.
+#define OPV_ROWS_MAX 900
+struct OpvState {
+  bool     valid = false;       // read at least once since net_opv_watch(true)
+  bool     armed = false, known = true, predicted = false, brewSwitchOn = false;
+  char     phase[8] = "";       // idle, flush, dump, settle, climb, hold, done
+  char     result[12] = "";     // "", target, notReached, noDrop, stopped, water
+  char     message[120] = "";
+  float    opvBar = 12, aboveBar = 1, targetBar = 13, stopBar = 0, foundBar = 0, pressureBar = 0;
+  float    lineSlope = 0, lineAt0 = 0;   // the rise at 150: bar = slope x seconds + at0 (slope 0 = none)
+  int32_t  climbMs = -1, stopMs = -1, tapMs = -1;
+  int      answer = 0;          // "did you see water?": 0 not said, 1 yes, 2 no
+  int      rowCount = 0;        // readings the screen holds
+};
+void net_opv_watch(bool on);
+bool net_opv_get(OpvState& out);
+int  net_opv_rows(int from, int16_t* tDs, int16_t* bar10, int max);   // copies readings from `from` on
+void net_opv_post(const char* json);                // {"action":...}: start, stop, answer, water
+int  net_opv_post_status(char* message, size_t n);  // PRED_... codes; the machine's reason when it refused
