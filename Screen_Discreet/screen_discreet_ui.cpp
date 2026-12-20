@@ -2537,8 +2537,8 @@ static void popup_show_next() {
   const bool two = p.scale || p.wifi || p.question;
   lv_obj_set_pos(g_popOk, two ? 40 : 220, 262);
   lv_obj_set_width(g_popOk, two ? 180 : 200);
-  // E10 once predicted weight is set up on the machine: its advice says the shot carries on with it
-  const bool predict = p.scale && strstr(p.advice, "predicted weight") != NULL;
+  // E10 with predicted weight switched on (the machine's config): the shot carries on with it
+  const bool predict = p.scale && g_tLoaded && g_tcfg.predictOn;
   set_text(btn_label(g_popContinue), p.question ? "SWITCH BACK" : p.wifi ? "CHANGE WI-FI" : predict ? "CONTINUE WITH PREDICT" : "CONTINUE WITH SHOT");
   lv_obj_set_style_bg_color(g_popContinue, (p.wifi || p.question) ? C_BLUE : C_GREEN, 0);
   if (two) lv_obj_clear_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
