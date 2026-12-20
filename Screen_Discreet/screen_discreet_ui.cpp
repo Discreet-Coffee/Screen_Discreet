@@ -1081,7 +1081,7 @@ static void mk_back_card(lv_obj_t *page, int slot) {
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
   lv_obj_t *t = mk_label(c, "BACK", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
-  mk_btn(c, LV_SYMBOL_LEFT "  TUNING", 14, 56, 214, 168, C_BTN, C_TEXT, FONT_L, open_page_cb, (void *)(intptr_t)PAGE_TUNING);
+  mk_btn(c, LV_SYMBOL_LEFT "  TUNING", 14, 144, 214, 80, C_BTN, C_TEXT, FONT_M, open_page_cb, (void *)(intptr_t)PAGE_TUNING);
 }
 
 // "Scale calibration" (load cell): tare the empty scale, put 400 g on, calibrate.
@@ -1206,16 +1206,16 @@ static void mk_bbw_card(lv_obj_t *page, int slot) {
 }
 
 // TUNING:   Brew Temp   - Steam Temp    - Brew Weight    - Machine config (Save)
-//           PID >       - ADVANCED >    - Dark mode      - Wi-Fi
+//           PID >       - ADVANCED >    - Wi-Fi          - Dark mode
 static void build_tuning_page(lv_obj_t *page) {
   mk_field_tile(page, F_SETPOINT, 0);
   mk_field_tile(page, F_STEAM, 1);
   mk_field_tile(page, F_TWEIGHT, 2);
   mk_save_card(page, 3, 0);
-  mk_nav_card(page, 4, "PID", "Kp, Ki, Kd\nand PID only", "PID", PAGE_PID, C_BLUE, C_WHITE);
+  mk_nav_card(page, 4, "PID", "Kp, Ki, Kd\nand PID only mode", "PID", PAGE_PID, C_BLUE, C_WHITE);
   mk_nav_card(page, 5, "ADVANCED", "Offsets, scale, OPV\nand brew by weight", "ADVANCED", PAGE_ADVANCED, C_BLUE, C_WHITE);
-  mk_dark_card(page, 6);
-  mk_wifi_card(page, 7);
+  mk_wifi_card(page, 6);
+  mk_dark_card(page, 7);
   config_refresh_labels();
 }
 
