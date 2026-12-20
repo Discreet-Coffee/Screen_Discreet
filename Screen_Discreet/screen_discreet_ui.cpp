@@ -3251,6 +3251,7 @@ static void predict_tick(const MachineData &d, bool online) {
 #define OPV_PTS      300        // graph points (a reading every 0.2 s at most)
 enum { OPV_NEXT_NONE = 0, OPV_NEXT_AGAIN, OPV_NEXT_USE, OPV_NEXT_FIND };
 static lv_obj_t *g_opvOv = NULL, *g_opvKnownBtn, *g_opvUnsureBtn, *g_opvRow, *g_opvVal, *g_opvHint;
+static lv_obj_t *g_opvStepOpv, *g_opvStepStart, *g_opvStepEnd;
 static lv_obj_t *g_opvStatus, *g_opvWater, *g_opvAsk, *g_opvResult, *g_opvNext, *g_opvNow, *g_opvChart;
 static lv_chart_series_t *g_opvSerP, *g_opvSerOpv, *g_opvSerTarget, *g_opvSerLine;
 static bool      g_opvKnown = true, g_opvSynced = false;
@@ -3269,7 +3270,11 @@ static void opv_show_mode() {
   set_bg(g_opvUnsureBtn, g_opvKnown ? C_BTN : C_BLUE);
   set_fg(btn_label(g_opvUnsureBtn), g_opvKnown ? C_TEXT : C_WHITE);
   set_shown(g_opvRow, g_opvKnown);
+  set_shown(g_opvStepOpv, g_opvKnown);
   set_shown(g_opvHint, !g_opvKnown);
+  set_text(g_opvStepStart, g_opvKnown ? "4  Tap START, then turn the brew switch on." : "3  Tap START, then turn the brew switch on.");
+  set_text(g_opvStepEnd, g_opvKnown ? "5  It stops 1 bar past your OPV, beeps twice\n    and asks if water came out."
+                                    : "4  Tap WATER the moment water drips from the\n    OPV's pipe. It lights up after the flush.");
   char b[24];
   if (fabsf(g_opvBar - roundf(g_opvBar)) < 0.05f) snprintf(b, sizeof(b), "%.0f bar", (double)g_opvBar);
   else                                            snprintf(b, sizeof(b), "%.1f bar", (double)g_opvBar);
@@ -3371,50 +3376,57 @@ static void opv_build() {
   lv_obj_t *c = mk_card(g_opvOv, 16, 16, 400, 568);
   lv_obj_t *t = mk_label(c, "PRESSURE SENSOR / OPV", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
-  g_opvKnownBtn  = mk_btn(c, "I KNOW MY OPV", 16, 42, 180, 56, C_BLUE, C_WHITE, FONT_S, opv_mode_cb, (void *)(intptr_t)1);
-  g_opvUnsureBtn = mk_btn(c, "NOT SURE", 204, 42, 180, 56, C_BTN, C_TEXT, FONT_S, opv_mode_cb, (void *)(intptr_t)0);
+  g_opvKnownBtn  = mk_btn(c, "I KNOW MY OPV", 16, 42, 180, 50, C_BLUE, C_WHITE, FONT_S, opv_mode_cb, (void *)(intptr_t)1);
+  g_opvUnsureBtn = mk_btn(c, "NOT SURE", 204, 42, 180, 50, C_BTN, C_TEXT, FONT_S, opv_mode_cb, (void *)(intptr_t)0);
+  // the steps, top to bottom (Skorch, 2026-12-20): pipe, basket, (OPV), START + brew switch, then what to watch for
+  lv_obj_t *s1 = mk_label(c, "1  Lift the OPV's pipe in the water tank above\n    the water line, so you can see the water.", FONT_XS, C_AMBER);
+  lv_obj_set_pos(s1, 16, 104);
+  lv_obj_t *s2 = mk_label(c, "2  Put the blind basket in.", FONT_XS, C_TEXT);
+  lv_obj_set_pos(s2, 16, 146);
+  g_opvStepOpv = mk_label(c, "3  Set your OPV:", FONT_XS, C_TEXT);
+  lv_obj_set_pos(g_opvStepOpv, 16, 172);
   g_opvRow = lv_obj_create(c);                              // - 12 bar +
-  lv_obj_set_pos(g_opvRow, 16, 108);
-  lv_obj_set_size(g_opvRow, 368, 68);
+  lv_obj_set_pos(g_opvRow, 16, 194);
+  lv_obj_set_size(g_opvRow, 368, 56);
   lv_obj_set_style_bg_opa(g_opvRow, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(g_opvRow, 0, 0);
   lv_obj_set_style_pad_all(g_opvRow, 0, 0);
   lv_obj_clear_flag(g_opvRow, LV_OBJ_FLAG_SCROLLABLE);
-  mk_btn(g_opvRow, LV_SYMBOL_MINUS, 0, 0, 90, 68, C_BTN, C_TEXT, FONT_L, opv_step_cb, (void *)(intptr_t)-1);
+  mk_btn(g_opvRow, LV_SYMBOL_MINUS, 0, 0, 90, 56, C_BTN, C_TEXT, FONT_L, opv_step_cb, (void *)(intptr_t)-1);
   g_opvVal = mk_label(g_opvRow, "12 bar", FONT_L, C_TEXT);
   lv_obj_align(g_opvVal, LV_ALIGN_CENTER, 0, 0);
-  mk_btn(g_opvRow, LV_SYMBOL_PLUS, 278, 0, 90, 68, C_BLUE, C_WHITE, FONT_L, opv_step_cb, (void *)(intptr_t)1);
-  g_opvHint = mk_label(c, "We'll find it. Tap WATER the moment\nwater drips from the OPV's pipe.", FONT_S, C_TEXT);
-  lv_obj_set_style_text_align(g_opvHint, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(g_opvHint, LV_ALIGN_TOP_MID, 0, 118);
-  lv_obj_t *w = mk_label(c, "Blind basket in. Lift the OPV's pipe in the\ntank above the water line, to see the water.", FONT_XS, C_AMBER);
-  lv_obj_set_style_text_align(w, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(w, LV_ALIGN_TOP_MID, 0, 186);
-  mk_btn(c, "START", 16, 232, 180, 68, C_GREEN, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)0);
-  mk_btn(c, "STOP", 204, 232, 180, 68, C_RED, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)1);
-  g_opvStatus = mk_label(c, "", FONT_S, C_TEXT);
+  mk_btn(g_opvRow, LV_SYMBOL_PLUS, 278, 0, 90, 56, C_BLUE, C_WHITE, FONT_L, opv_step_cb, (void *)(intptr_t)1);
+  g_opvHint = mk_label(c, "No need to set it: we'll find it.", FONT_S, C_DIM);
+  lv_obj_align(g_opvHint, LV_ALIGN_TOP_MID, 0, 202);
+  g_opvStepStart = mk_label(c, "", FONT_XS, C_TEXT);
+  lv_obj_set_pos(g_opvStepStart, 16, 258);
+  mk_btn(c, "START", 16, 282, 180, 60, C_GREEN, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)0);
+  mk_btn(c, "STOP", 204, 282, 180, 60, C_RED, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)1);
+  g_opvStepEnd = mk_label(c, "", FONT_XS, C_TEXT);
+  lv_obj_set_pos(g_opvStepEnd, 16, 350);
+  g_opvStatus = mk_label(c, "", FONT_S, C_BLUE);
   lv_label_set_long_mode(g_opvStatus, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(g_opvStatus, 368);
   lv_obj_set_style_text_align(g_opvStatus, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_pos(g_opvStatus, 16, 312);
-  // what comes next, in one place: WATER (not sure, climbing), the question (known), or the result
-  g_opvWater = mk_btn(c, "WATER", 16, 372, 368, 170, C_BLUE, C_WHITE, FONT_XL, opv_btn_cb, (void *)(intptr_t)2);
+  lv_obj_set_pos(g_opvStatus, 16, 392);
+  // what comes next, in one place: WATER (not sure), the question (known), or the result
+  g_opvWater = mk_btn(c, "WATER", 16, 440, 368, 112, C_BLUE, C_WHITE, FONT_XL, opv_btn_cb, (void *)(intptr_t)2);
   g_opvAsk = lv_obj_create(c);
-  lv_obj_set_pos(g_opvAsk, 16, 372);
-  lv_obj_set_size(g_opvAsk, 368, 170);
+  lv_obj_set_pos(g_opvAsk, 16, 436);
+  lv_obj_set_size(g_opvAsk, 368, 120);
   lv_obj_set_style_bg_opa(g_opvAsk, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(g_opvAsk, 0, 0);
   lv_obj_set_style_pad_all(g_opvAsk, 0, 0);
   lv_obj_clear_flag(g_opvAsk, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_t *q = mk_label(g_opvAsk, "DID YOU SEE WATER FROM THE OPV?", FONT_S, C_DIM);
-  lv_obj_align(q, LV_ALIGN_TOP_MID, 0, 8);
-  mk_btn(g_opvAsk, "YES", 0, 50, 180, 110, C_GREEN, C_WHITE, FONT_L, opv_btn_cb, (void *)(intptr_t)3);
-  mk_btn(g_opvAsk, "NO", 188, 50, 180, 110, C_RED, C_WHITE, FONT_L, opv_btn_cb, (void *)(intptr_t)4);
-  g_opvResult = mk_label(c, "", FONT_S, C_TEXT);
+  lv_obj_align(q, LV_ALIGN_TOP_MID, 0, 0);
+  mk_btn(g_opvAsk, "YES", 0, 28, 180, 88, C_GREEN, C_WHITE, FONT_L, opv_btn_cb, (void *)(intptr_t)3);
+  mk_btn(g_opvAsk, "NO", 188, 28, 180, 88, C_RED, C_WHITE, FONT_L, opv_btn_cb, (void *)(intptr_t)4);
+  g_opvResult = mk_label(c, "", FONT_XS, C_TEXT);
   lv_label_set_long_mode(g_opvResult, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(g_opvResult, 368);
-  lv_obj_set_pos(g_opvResult, 16, 372);
-  g_opvNext = mk_btn(c, "", 16, 484, 368, 64, C_BLUE, C_WHITE, FONT_S, opv_btn_cb, (void *)(intptr_t)5);
+  lv_obj_set_pos(g_opvResult, 16, 436);
+  g_opvNext = mk_btn(c, "", 16, 506, 368, 48, C_BLUE, C_WHITE, FONT_S, opv_btn_cb, (void *)(intptr_t)5);
 
   // the graph: 0 to 16 bar over 60 s (x in tenths of a second, y in tenths of a bar)
   lv_obj_t *g = mk_card(g_opvOv, 432, 16, 576, 568);
@@ -3528,7 +3540,8 @@ static void opv_tick() {
   }
   const bool running = !strcmp(s.phase, "flush") || !strcmp(s.phase, "dump") || !strcmp(s.phase, "settle") || !strcmp(s.phase, "climb");
   if (g_opvNote[0] && lv_tick_elaps(g_opvNoteAt) < 4000) set_text(g_opvStatus, g_opvNote);
-  else set_text(g_opvStatus, s.message[0] ? s.message : (s.armed ? "" : "Blind basket in, then START"));
+  else if (s.armed) set_text(g_opvStatus, "Now turn the brew switch on, and leave it on");
+  else set_text(g_opvStatus, s.message[0] && strcmp(s.phase, "idle") ? s.message : "");
   char b[300];
   snprintf(b, sizeof(b), running ? "Brew switch %s    %.1f bar" : "Brew switch %s", s.brewSwitchOn ? "on" : "off", (double)s.pressureBar);
   set_text(g_opvNow, b);
@@ -3538,7 +3551,19 @@ static void opv_tick() {
                       (!strcmp(s.result, "target") || !strcmp(s.result, "notReached"));
   lv_color_t col;
   opv_result(s, b, sizeof(b), &col);
-  set_shown(g_opvWater, climbing && !s.known);
+  // not sure: WATER is there from the start, greyed until the pump starts climbing after the flush
+  set_shown(g_opvWater, !g_opvKnown && !asking && !b[0]);
+  if (climbing && !s.known) {
+    lv_obj_clear_state(g_opvWater, LV_STATE_DISABLED);
+    set_bg(g_opvWater, C_BLUE);
+    set_fg(btn_label(g_opvWater), C_WHITE);
+    set_text(btn_label(g_opvWater), "WATER");
+  } else {
+    lv_obj_add_state(g_opvWater, LV_STATE_DISABLED);
+    set_bg(g_opvWater, C_BTN);
+    set_fg(btn_label(g_opvWater), C_DIM);
+    set_text(btn_label(g_opvWater), running ? "WAIT..." : "WATER");
+  }
   set_shown(g_opvAsk, asking);
   set_shown(g_opvResult, !asking && b[0]);
   if (b[0]) { set_text(g_opvResult, b); set_fg(g_opvResult, col); }
