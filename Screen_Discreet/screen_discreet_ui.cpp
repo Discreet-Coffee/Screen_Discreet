@@ -138,16 +138,17 @@ static bool g_dark = UI_DARK;
 #define SCR_H      600
 #define BAR_H      64
 #define PAGE_H     (SCR_H - BAR_H)
-#define N_PAGES    6
+#define N_PAGES    7
 #define N_TABS     4
-enum { PAGE_BREW = 0, PAGE_CONTROLS = 1, PAGE_TUNING = 2, PAGE_PID = 3, PAGE_PROFILES = 4, PAGE_EDITOR = 5 };
+enum { PAGE_BREW = 0, PAGE_CONTROLS = 1, PAGE_TUNING = 2, PAGE_PID = 3, PAGE_PROFILES = 4, PAGE_EDITOR = 5,
+       PAGE_ADVANCED = 6 };
 // which page each tab opens (Tuning has no tab: it is opened from Defaults)
 static const int g_tabPage[N_TABS] = {PAGE_BREW, PAGE_CONTROLS, PAGE_TUNING, PAGE_PROFILES};
 
 // ------------------------------------------------------------- widgets -----
 static lv_obj_t *g_pages[N_PAGES];
 static lv_obj_t *g_tabs[N_TABS];
-static bool      g_pageBuilt[N_PAGES] = {false, false, false, false, false, false};
+static bool      g_pageBuilt[N_PAGES] = {false};
 static int       g_curPage = 0;
 
 static lv_obj_t *g_dot, *g_lblConn, *g_banner, *g_bannerLbl;
@@ -180,8 +181,10 @@ static lv_obj_t *g_fVal[N_FIELDS];        // value label of each tile (NULL unti
 static lv_obj_t *g_fArc[N_FIELDS];        // ring of each tile
 static lv_obj_t *g_sw;                    // PID only switch (Tuning page)
 static lv_obj_t *g_swPredict = NULL;      // "ask the cup weight" switch (Tuning page, BREW BY WEIGHT)
-static lv_obj_t *g_lblInfoBar[2];         // info line: [0] Defaults page, [1] Tuning page
-static lv_obj_t *g_btnSave[2], *g_lblSave[2], *g_lblSaveState[2];
+// the config pages (Tuning, PID, Advanced) share one working copy and one Save: [0] Tuning, [1] PID, [2] Advanced
+#define N_CFG_PAGES 3
+static lv_obj_t *g_lblInfoBar[N_CFG_PAGES];  // info line
+static lv_obj_t *g_btnSave[N_CFG_PAGES], *g_lblSave[N_CFG_PAGES], *g_lblSaveState[N_CFG_PAGES];
 static MachineConfig g_tcfg;
 static bool      g_tLoaded = false, g_tDirty = false;
 static uint32_t  g_tVersion = 0;
@@ -211,6 +214,7 @@ static void build_brew_page(lv_obj_t *page);
 static void build_controls_page(lv_obj_t *page);
 static void build_tuning_page(lv_obj_t *page);   // the Tuning tab (was Defaults)
 static void build_pid_page(lv_obj_t *page);      // opened from Tuning, PID
+static void build_advanced_page(lv_obj_t *page); // opened from Tuning, ADVANCED
 static void predict_tick(const MachineData &d, bool online);   // the cup weight pop-up
 static void opv_tick();                                         // the OPV check card
 static void build_profiles_page(lv_obj_t *page);
@@ -471,6 +475,7 @@ static void show_page(int idx) {
     else if (idx == 1) build_controls_page(g_pages[1]);
     else if (idx == 2) build_tuning_page(g_pages[2]);
     else if (idx == 3) build_pid_page(g_pages[3]);
+    else if (idx == PAGE_ADVANCED) build_advanced_page(g_pages[PAGE_ADVANCED]);
     else if (idx == PAGE_PROFILES) build_profiles_page(g_pages[PAGE_PROFILES]);
     else if (idx == PAGE_EDITOR) build_editor_page(g_pages[PAGE_EDITOR]);
   }
@@ -479,14 +484,14 @@ static void show_page(int idx) {
     if (i == idx) lv_obj_clear_flag(g_pages[i], LV_OBJ_FLAG_HIDDEN);
     else          lv_obj_add_flag(g_pages[i], LV_OBJ_FLAG_HIDDEN);
   }
-  // the tab for this page is lit; Tuning lights Defaults, the page it is opened from
-  const int tabPage = (idx == PAGE_PID) ? PAGE_TUNING : (idx == PAGE_EDITOR) ? PAGE_PROFILES : idx;
+  // the tab for this page is lit; PID and Advanced light Tuning, the page they are opened from
+  const int tabPage = (idx == PAGE_PID || idx == PAGE_ADVANCED) ? PAGE_TUNING : (idx == PAGE_EDITOR) ? PAGE_PROFILES : idx;
   for (int i = 0; i < N_TABS; i++) {
     bool on = (g_tabPage[i] == tabPage);
     lv_obj_set_style_bg_color(g_tabs[i], on ? C_BLUE : C_BTN, 0);
     lv_obj_set_style_text_color(btn_label(g_tabs[i]), on ? C_WHITE : C_TEXT, 0);
   }
-  if ((idx == 2 || idx == 3) && !g_tDirty) net_request_config_load();
+  if ((idx == PAGE_TUNING || idx == PAGE_PID || idx == PAGE_ADVANCED) && !g_tDirty) net_request_config_load();
   if (idx == PAGE_PROFILES) profiles_on_show();
 }
 
@@ -861,7 +866,7 @@ static float *field_ptr(int idx) {
 
 // Save button text/colour on both pages
 static void set_save_ui(const char *txt, lv_color_t col) {
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < N_CFG_PAGES; i++) {
     if (!g_btnSave[i]) continue;
     lv_label_set_text(g_lblSave[i], txt);
     lv_obj_set_style_bg_color(g_btnSave[i], col, 0);
@@ -869,7 +874,7 @@ static void set_save_ui(const char *txt, lv_color_t col) {
 }
 
 static void set_save_state(const char *txt) {
-  for (int i = 0; i < 2; i++) if (g_lblSaveState[i]) set_text(g_lblSaveState[i], txt);
+  for (int i = 0; i < N_CFG_PAGES; i++) if (g_lblSaveState[i]) set_text(g_lblSaveState[i], txt);
 }
 
 static void config_refresh_labels() {
@@ -966,7 +971,7 @@ static void mk_field_tile(lv_obj_t *page, int f, int slot) {
   mk_btn(c, LV_SYMBOL_PLUS, 128, 172, 100, 54, C_BLUE, C_WHITE, FONT_L, field_cb, &g_fspec[f][1]);
 }
 
-// "Save etc." tile: Save, Revert and a status line. which: 0 = Defaults page, 1 = Tuning page
+// "Save etc." tile: Save, Revert and a status line. which: 0 Tuning, 1 PID, 2 Advanced
 static void mk_save_card(lv_obj_t *page, int slot, int which) {
   int x, y;
   slot_pos(slot, &x, &y);
@@ -995,10 +1000,6 @@ static void mk_graph_tile(lv_obj_t *page, int slot) {
   graph_refresh_label();
 }
 
-static void open_tuning_cb(lv_event_t *e) {
-  if (lv_event_get_code(e) == LV_EVENT_CLICKED) show_page(PAGE_PID);
-}
-
 // "Dark mode" tile on the Defaults page: saves the choice on the screen (not the
 // machine) and restarts the screen to draw everything in the new colours.
 static lv_obj_t *g_darkNote = NULL;
@@ -1024,27 +1025,63 @@ static void wifi_btn_cb(lv_event_t *e) {
   if (lv_event_get_code(e) == LV_EVENT_CLICKED) wifi_open();
 }
 
-// "PID AND SCREEN" tile on the Tuning page: the way into the PID page (it has no tab),
-// dark mode, and the Wi-Fi setup screen.
+// "Dark mode" tile on the Tuning page (a screen setting, kept on the screen).
 static void mk_dark_card(lv_obj_t *page, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
-  lv_obj_t *t = mk_label(c, "PID AND SCREEN", FONT_S, C_DIM);
+  lv_obj_t *t = mk_label(c, "DARK MODE", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
-  lv_obj_t *dl = mk_label(c, "Dark mode", FONT_M, C_TEXT);
-  lv_obj_set_pos(dl, 16, 52);
-  g_darkNote = mk_label(c, "", FONT_XS, C_DIM);
-  lv_obj_set_pos(g_darkNote, 16, 84);
   lv_obj_t *sw = lv_switch_create(c);
-  lv_obj_set_size(sw, 84, 44);
-  lv_obj_set_pos(sw, 142, 44);
+  lv_obj_set_size(sw, 110, 56);
+  lv_obj_align(sw, LV_ALIGN_TOP_MID, 0, 80);
   lv_obj_set_style_bg_color(sw, C_GREY, LV_PART_MAIN);
   lv_obj_set_style_bg_color(sw, C_BLUE, (lv_style_selector_t)(LV_PART_INDICATOR | LV_STATE_CHECKED));
   if (g_dark) lv_obj_add_state(sw, LV_STATE_CHECKED);
   lv_obj_add_event_cb(sw, dark_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
-  mk_btn(c, "PID", 14, 108, 214, 56, C_BLUE, C_WHITE, FONT_M, open_tuning_cb, NULL);
-  mk_btn(c, LV_SYMBOL_WIFI "  WI-FI", 14, 172, 214, 52, C_BTN, C_TEXT, FONT_M, wifi_btn_cb, NULL);
+  g_darkNote = mk_label(c, "restarts the screen", FONT_XS, C_DIM);
+  lv_obj_align(g_darkNote, LV_ALIGN_TOP_MID, 0, 160);
+}
+
+// A tile that opens another page: a title, a line saying what is there, and one button.
+static void open_page_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) show_page((int)(intptr_t)lv_event_get_user_data(e));
+}
+
+static void mk_nav_card(lv_obj_t *page, int slot, const char *title, const char *what, const char *btn, int target,
+                        lv_color_t bg, lv_color_t fg) {
+  int x, y;
+  slot_pos(slot, &x, &y);
+  lv_obj_t *c = mk_card(page, x, y, 242, 236);
+  lv_obj_t *t = mk_label(c, title, FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  lv_obj_t *u = mk_label(c, what, FONT_S, C_TEXT);
+  lv_obj_set_style_text_align(u, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(u, LV_ALIGN_TOP_MID, 0, 56);
+  mk_btn(c, btn, 14, 144, 214, 80, bg, fg, FONT_M, open_page_cb, (void *)(intptr_t)target);
+}
+
+// "Wi-Fi" tile on the Tuning page: the Wi-Fi setup screen.
+static void mk_wifi_card(lv_obj_t *page, int slot) {
+  int x, y;
+  slot_pos(slot, &x, &y);
+  lv_obj_t *c = mk_card(page, x, y, 242, 236);
+  lv_obj_t *t = mk_label(c, "WI-FI", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  lv_obj_t *u = mk_label(c, "The screen's and\nthe machine's Wi-Fi", FONT_S, C_TEXT);
+  lv_obj_set_style_text_align(u, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(u, LV_ALIGN_TOP_MID, 0, 56);
+  mk_btn(c, LV_SYMBOL_WIFI "  WI-FI", 14, 144, 214, 80, C_BLUE, C_WHITE, FONT_M, wifi_btn_cb, NULL);
+}
+
+// BACK: slot 8 of every page opened from Tuning.
+static void mk_back_card(lv_obj_t *page, int slot) {
+  int x, y;
+  slot_pos(slot, &x, &y);
+  lv_obj_t *c = mk_card(page, x, y, 242, 236);
+  lv_obj_t *t = mk_label(c, "BACK", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  mk_btn(c, LV_SYMBOL_LEFT "  TUNING", 14, 56, 214, 168, C_BTN, C_TEXT, FONT_L, open_page_cb, (void *)(intptr_t)PAGE_TUNING);
 }
 
 // "Scale calibration" (load cell): tare the empty scale, put 400 g on, calibrate.
@@ -1168,30 +1205,46 @@ static void mk_bbw_card(lv_obj_t *page, int slot) {
   mk_btn(c, "CALIBRATE", 14, 144, 214, 80, C_BTN, C_TEXT, FONT_M, bbw_cal_cb, NULL);
 }
 
-// TUNING:  Brew Temp - Steam Temp - Brew Weight    - Machine config (Save)
-//          Scale     - OPV        - Brew by weight - PID and screen
+// TUNING:   Brew Temp   - Steam Temp    - Brew Weight    - Machine config (Save)
+//           PID >       - ADVANCED >    - Dark mode      - Wi-Fi
 static void build_tuning_page(lv_obj_t *page) {
   mk_field_tile(page, F_SETPOINT, 0);
   mk_field_tile(page, F_STEAM, 1);
   mk_field_tile(page, F_TWEIGHT, 2);
   mk_save_card(page, 3, 0);
-  mk_calib_card(page, 4);
-  mk_opv_card(page, 5);
-  mk_bbw_card(page, 6);
-  mk_dark_card(page, 7);
+  mk_nav_card(page, 4, "PID", "Kp, Ki, Kd\nand PID only", "PID", PAGE_PID, C_BLUE, C_WHITE);
+  mk_nav_card(page, 5, "ADVANCED", "Offsets, scale, OPV\nand brew by weight", "ADVANCED", PAGE_ADVANCED, C_BLUE, C_WHITE);
+  mk_dark_card(page, 6);
+  mk_wifi_card(page, 7);
   config_refresh_labels();
 }
 
-// PID:     PID Kp      - PID Ki         - PID Kd - PID only
-//          Temp Offset - Weight Offset  - Graph Time - Save
+// ADVANCED:  Temp Offset - Weight Offset - Graph Time     - Machine config (Save)
+//            Scale       - OPV           - Brew by weight - BACK
+static void build_advanced_page(lv_obj_t *page) {
+  mk_field_tile(page, F_OFFSET, 0);
+  mk_field_tile(page, F_WOFFSET, 1);
+  mk_graph_tile(page, 2);
+  mk_save_card(page, 3, 2);
+  mk_calib_card(page, 4);
+  mk_opv_card(page, 5);
+  mk_bbw_card(page, 6);
+  mk_back_card(page, 7);
+  config_refresh_labels();
+}
+
+// PID:      PID Kp   - PID Ki - PID Kd - Machine config (Save)
+//           PID only - (empty) - (empty) - BACK
 static void build_pid_page(lv_obj_t *page) {
   mk_field_tile(page, F_KP, 0);
   mk_field_tile(page, F_KI, 1);
   mk_field_tile(page, F_KD, 2);
 
-  // PID-only switch tile (slot 3)
+  mk_save_card(page, 3, 1);
+
+  // PID-only switch tile (slot 5)
   int x, y;
-  slot_pos(3, &x, &y);
+  slot_pos(4, &x, &y);
   lv_obj_t *cs = mk_card(page, x, y, 242, 236);
   lv_obj_t *ts = mk_label(cs, "PID ONLY", FONT_S, C_DIM);
   lv_obj_set_pos(ts, 16, 12);
@@ -1204,10 +1257,7 @@ static void build_pid_page(lv_obj_t *page) {
   lv_obj_set_style_bg_color(g_sw, C_BLUE, (lv_style_selector_t)(LV_PART_INDICATOR | LV_STATE_CHECKED));
   lv_obj_add_event_cb(g_sw, sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
-  mk_field_tile(page, F_OFFSET, 4);
-  mk_field_tile(page, F_WOFFSET, 5);
-  mk_graph_tile(page, 6);
-  mk_save_card(page, 7, 1);
+  mk_back_card(page, 7);
   config_refresh_labels();
 }
 
@@ -1487,9 +1537,9 @@ static void update_tuning() {
     set_save_state("");
   }
 
-  // info line on whichever config page is showing (page 2 = Defaults, 3 = Tuning)
-  if (g_curPage == 2 || g_curPage == 3) {
-    lv_obj_t *bar = g_lblInfoBar[g_curPage - 2];
+  // info line on whichever config page is showing
+  if (g_curPage == PAGE_TUNING || g_curPage == PAGE_PID || g_curPage == PAGE_ADVANCED) {
+    lv_obj_t *bar = g_lblInfoBar[g_curPage == PAGE_TUNING ? 0 : g_curPage == PAGE_PID ? 1 : 2];
     if (bar) {
       char b[320];
       if (!g_tLoaded)      snprintf(b, sizeof(b), "Loading configuration from the machine...");
@@ -3293,10 +3343,17 @@ static void opv_start(float bar, float above) {
   opv_send(j);
 }
 
+// Switching between the two clears the last result (not while a check runs).
 static void opv_mode_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-  g_opvKnown = (intptr_t)lv_event_get_user_data(e) == 1;
+  const bool k = (intptr_t)lv_event_get_user_data(e) == 1;
+  if (k == g_opvKnown) return;
+  g_opvKnown = k;
   opv_show_mode();
+  OpvState s;
+  const bool running = net_opv_get(s) && (s.armed || !strcmp(s.phase, "flush") || !strcmp(s.phase, "dump") ||
+                                           !strcmp(s.phase, "settle") || !strcmp(s.phase, "climb"));
+  if (!running && s.valid && s.result[0]) opv_send("{\"action\":\"reset\"}");
 }
 
 static void opv_step_cb(lv_event_t *e) {
@@ -3316,6 +3373,10 @@ static void opv_btn_cb(lv_event_t *e) {
     case 2: set_shown(g_opvWater, false); opv_send("{\"action\":\"water\"}"); break;   // WATER
     case 3: opv_send("{\"action\":\"answer\",\"water\":true}"); break;                // YES
     case 4: opv_send("{\"action\":\"answer\",\"water\":false}"); break;               // NO
+    case 6:                                                                           // RESET
+      g_opvNote[0] = 0;
+      opv_send("{\"action\":\"reset\"}");
+      break;
     case 5:                                                                           // the result's button
       if (g_opvNextKind == OPV_NEXT_AGAIN) { g_opvBar = g_opvNextBar; opv_show_mode(); opv_start(g_opvNextBar, g_opvNextAbove); }
       else if (g_opvNextKind == OPV_NEXT_USE) { g_opvKnown = true; g_opvBar = g_opvNextBar; opv_show_mode(); opv_note("Brew switch off, then START to check it"); }
@@ -3399,20 +3460,17 @@ static void opv_build() {
   g_opvHint = mk_label(c, "No need to set it: we'll find it.", FONT_S, C_DIM);
   lv_obj_align(g_opvHint, LV_ALIGN_TOP_MID, 0, 202);
   g_opvStepStart = mk_label(c, "", FONT_XS, C_TEXT);
-  lv_obj_set_pos(g_opvStepStart, 16, 258);
-  mk_btn(c, "START", 16, 282, 180, 60, C_GREEN, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)0);
-  mk_btn(c, "STOP", 204, 282, 180, 60, C_RED, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)1);
+  lv_obj_set_pos(g_opvStepStart, 16, 256);
+  lv_obj_t *wn = mk_label(c, "    The pump runs flat out for 5 s to fill the\n    OPV's pipe, a click lets the pressure out,\n    then it climbs.", FONT_XS, C_DIM);
+  lv_obj_set_pos(wn, 16, 274);
+  mk_btn(c, "START", 16, 332, 180, 52, C_GREEN, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)0);
+  mk_btn(c, "STOP", 204, 332, 180, 52, C_RED, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)1);
   g_opvStepEnd = mk_label(c, "", FONT_XS, C_TEXT);
-  lv_obj_set_pos(g_opvStepEnd, 16, 350);
-  g_opvStatus = mk_label(c, "", FONT_S, C_BLUE);
-  lv_label_set_long_mode(g_opvStatus, LV_LABEL_LONG_WRAP);
-  lv_obj_set_width(g_opvStatus, 368);
-  lv_obj_set_style_text_align(g_opvStatus, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_pos(g_opvStatus, 16, 392);
+  lv_obj_set_pos(g_opvStepEnd, 16, 392);
   // what comes next, in one place: WATER (not sure), the question (known), or the result
-  g_opvWater = mk_btn(c, "WATER", 16, 440, 368, 112, C_BLUE, C_WHITE, FONT_XL, opv_btn_cb, (void *)(intptr_t)2);
+  g_opvWater = mk_btn(c, "WATER", 16, 434, 368, 118, C_BLUE, C_WHITE, FONT_XL, opv_btn_cb, (void *)(intptr_t)2);
   g_opvAsk = lv_obj_create(c);
-  lv_obj_set_pos(g_opvAsk, 16, 436);
+  lv_obj_set_pos(g_opvAsk, 16, 434);
   lv_obj_set_size(g_opvAsk, 368, 120);
   lv_obj_set_style_bg_opa(g_opvAsk, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(g_opvAsk, 0, 0);
@@ -3425,17 +3483,23 @@ static void opv_build() {
   g_opvResult = mk_label(c, "", FONT_XS, C_TEXT);
   lv_label_set_long_mode(g_opvResult, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(g_opvResult, 368);
-  lv_obj_set_pos(g_opvResult, 16, 436);
+  lv_obj_set_pos(g_opvResult, 16, 434);
   g_opvNext = mk_btn(c, "", 16, 506, 368, 48, C_BLUE, C_WHITE, FONT_S, opv_btn_cb, (void *)(intptr_t)5);
 
   // the graph: 0 to 16 bar over 60 s (x in tenths of a second, y in tenths of a bar)
   lv_obj_t *g = mk_card(g_opvOv, 432, 16, 576, 568);
   lv_obj_t *gt = mk_label(g, "PRESSURE  bar", FONT_S, C_DIM);
   lv_obj_set_pos(gt, 16, 12);
+  mk_btn(g, "RESET", 300, 10, 124, 52, C_AMBER, C_WHITE, FONT_M, opv_btn_cb, (void *)(intptr_t)6);
   mk_btn(g, "CLOSE", 436, 10, 124, 52, C_BTN, C_TEXT, FONT_M, opv_close_cb, NULL);
+  g_opvStatus = mk_label(g, "", FONT_M, C_BLUE);              // what is happening now, and what to do
+  lv_label_set_long_mode(g_opvStatus, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_opvStatus, 544);
+  lv_obj_set_style_text_align(g_opvStatus, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(g_opvStatus, 16, 70);
   g_opvChart = lv_chart_create(g);
-  lv_obj_set_pos(g_opvChart, 48, 74);
-  lv_obj_set_size(g_opvChart, 512, 430);
+  lv_obj_set_pos(g_opvChart, 48, 128);
+  lv_obj_set_size(g_opvChart, 512, 372);
   lv_chart_set_type(g_opvChart, LV_CHART_TYPE_SCATTER);
   lv_chart_set_point_count(g_opvChart, OPV_PTS);
   lv_chart_set_range(g_opvChart, LV_CHART_AXIS_PRIMARY_X, 0, 600);
@@ -3454,7 +3518,7 @@ static void opv_build() {
     char s[4];
     snprintf(s, sizeof(s), "%d", b);
     lv_obj_t *l = mk_label(g, s, FONT_XS, C_DIM);
-    lv_obj_set_pos(l, 18, 74 + 430 - b * 430 / 16 - 9);
+    lv_obj_set_pos(l, 18, 128 + 372 - b * 372 / 16 - 9);
   }
   lv_obj_t *xl = mk_label(g, "0 s                       30 s                      60 s", FONT_XS, C_DIM);
   lv_obj_set_pos(xl, 48, 508);
@@ -3482,7 +3546,7 @@ static void opv_result(const OpvState &s, char *out, size_t n, lv_color_t *col) 
       g_opvNextBar = fminf(OPV_MAX_BAR, fmaxf(OPV_MIN_BAR, roundf(b * 2) / 2));
     } else if (!strcmp(s.result, "target")) {
       *col = C_RED;
-      snprintf(out, n, "No water by %.0f bar (predicted). Your OPV is set higher than that, likely the original spring (12 to 15 bar).%s", t, spring);
+      snprintf(out, n, "No water 6 s after 12 bar. Your OPV is set above about 14 bar, likely the original spring (12 to 15 bar).%s", spring);
     } else if (!strcmp(s.result, "notReached")) {
       snprintf(out, n, "No tap in 30 s. The pressure levelled at %.1f bar: if water was coming out, that is about your OPV.", (double)s.stopBar);
       g_opvNextKind = OPV_NEXT_USE;
@@ -3599,7 +3663,8 @@ static void opv_tick() {
     lastOpv = opvLine; lastTarget = s.targetBar; lastSlope = s.lineSlope; lastStop = s.stopMs;
     if (opvLine > 0) opv_seg(g_opvSerOpv, 0, opvLine, 600, opvLine);
     else lv_chart_set_all_value(g_opvChart, g_opvSerOpv, LV_CHART_POINT_NONE);
-    opv_seg(g_opvSerTarget, 0, s.targetBar, 600, s.targetBar);
+    if (s.known) opv_seg(g_opvSerTarget, 0, s.targetBar, 600, s.targetBar);   // Not sure has no target
+    else lv_chart_set_all_value(g_opvChart, g_opvSerTarget, LV_CHART_POINT_NONE);
     if (s.lineSlope > 0 && s.climbMs >= 0) {
       const float a = s.climbMs / 1000.0f;
       const float e = (s.stopMs >= 0 ? s.stopMs / 1000.0f : g_opvLastT / 10.0f);
