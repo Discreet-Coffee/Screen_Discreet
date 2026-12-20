@@ -180,7 +180,8 @@ enum { F_KP, F_KI, F_KD, F_OFFSET, F_WOFFSET, F_SETPOINT, F_STEAM, F_TWEIGHT, N_
 static lv_obj_t *g_fVal[N_FIELDS];        // value label of each tile (NULL until its page is built)
 static lv_obj_t *g_fArc[N_FIELDS];        // ring of each tile
 static lv_obj_t *g_sw;                    // PID only switch (Tuning page)
-static lv_obj_t *g_swPredict = NULL;      // "ask the cup weight" switch (Tuning page, BREW BY WEIGHT)
+static lv_obj_t *g_swPredict = NULL;      // "ask the cup weight" switch (Tuning > ADVANCED, PREDICTED WEIGHT)
+static void pw_show_switches();           // both predicted weight switches, from the machine's config
 // the config pages (Tuning, PID, Advanced) share one working copy and one Save: [0] Tuning, [1] PID, [2] Advanced
 #define N_CFG_PAGES 3
 static lv_obj_t *g_lblInfoBar[N_CFG_PAGES];  // info line
@@ -217,6 +218,7 @@ static void build_pid_page(lv_obj_t *page);      // opened from Tuning, PID
 static void build_advanced_page(lv_obj_t *page); // opened from Tuning, ADVANCED
 static void predict_tick(const MachineData &d, bool online);   // the cup weight pop-up
 static void opv_tick();                                         // the OPV check card
+static void pwc_tick();                                         // the predicted weight calibration card
 static void build_profiles_page(lv_obj_t *page);
 static void build_editor_page(lv_obj_t *page);
 static void profiles_on_show();
@@ -894,10 +896,7 @@ static void config_refresh_labels() {
     if (g_tcfg.PIDonly) lv_obj_add_state(g_sw, LV_STATE_CHECKED);
     else                lv_obj_clear_state(g_sw, LV_STATE_CHECKED);
   }
-  if (g_swPredict && g_tLoaded) {
-    if (g_tcfg.predictTune) lv_obj_add_state(g_swPredict, LV_STATE_CHECKED);
-    else                    lv_obj_clear_state(g_swPredict, LV_STATE_CHECKED);
-  }
+  pw_show_switches();
 }
 
 static void field_cb(lv_event_t *e) {
@@ -1164,45 +1163,99 @@ static void mk_opv_card(lv_obj_t *page, int slot) {
   mk_btn(c, "TEST OPV", 14, 144, 214, 80, C_BLUE, C_WHITE, FONT_M, opv_open_cb, NULL);
 }
 
-// "Brew by weight" tile: the switch for "ask what the cup weighed after each predicted
-// shot" (saved to the machine with SAVE, like PID only), and CALIBRATE, which does
-// nothing yet: the calibration is still being made on the web page (Skorch, 2026-12-20).
-static lv_obj_t *g_bbwNote = NULL;
+// "Predicted weight" tile (Skorch, 2026-12-20): USE IT (off by default; switching it on shows a
+// warning and turns "ask the cup weight" on too), ASK THE CUP WEIGHT after each predicted shot
+// (only while it is on), both saved to the machine with SAVE, and CALIBRATE (the calibration card).
+static lv_obj_t *g_swPredictOn = NULL, *g_pwAskLbl = NULL, *g_pwWarnOv = NULL;
+static void pwc_open();
 
-static void predict_sw_cb(lv_event_t *e) {
-  if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
-  if (!g_tLoaded) {                                // nothing to change yet: put it back
-    if (g_tcfg.predictTune) lv_obj_add_state(g_swPredict, LV_STATE_CHECKED);
-    else                    lv_obj_clear_state(g_swPredict, LV_STATE_CHECKED);
-    return;
-  }
-  g_tcfg.predictTune = lv_obj_has_state(g_swPredict, LV_STATE_CHECKED);
+static void pw_show_switches() {
+  if (!g_swPredict || !g_swPredictOn || !g_tLoaded) return;
+  if (g_tcfg.predictOn) lv_obj_add_state(g_swPredictOn, LV_STATE_CHECKED);
+  else                  lv_obj_clear_state(g_swPredictOn, LV_STATE_CHECKED);
+  if (g_tcfg.predictTune) lv_obj_add_state(g_swPredict, LV_STATE_CHECKED);
+  else                    lv_obj_clear_state(g_swPredict, LV_STATE_CHECKED);
+  if (g_tcfg.predictOn) lv_obj_clear_state(g_swPredict, LV_STATE_DISABLED);
+  else                  lv_obj_add_state(g_swPredict, LV_STATE_DISABLED);
+  lv_obj_set_style_opa(g_swPredict, g_tcfg.predictOn ? LV_OPA_COVER : LV_OPA_40, 0);
+  lv_obj_set_style_text_opa(g_pwAskLbl, g_tcfg.predictOn ? LV_OPA_COVER : LV_OPA_40, 0);
+}
+
+static void pw_dirty() {
   g_tDirty = true;
   g_saveStage = 0;
   set_save_ui("SAVE", C_GREEN);
+  pw_show_switches();
 }
 
-static void bbw_cal_cb(lv_event_t *e) {
-  if (lv_event_get_code(e) == LV_EVENT_CLICKED) set_text(g_bbwNote, "Coming soon");
+static void predict_on_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+  if (!g_tLoaded) { pw_show_switches(); return; }                // nothing to change yet: put it back
+  g_tcfg.predictOn = lv_obj_has_state(g_swPredictOn, LV_STATE_CHECKED);
+  if (g_tcfg.predictOn) {
+    g_tcfg.predictTune = true;                                   // ask the cup weight for the first shots
+    if (g_pwWarnOv) set_shown(g_pwWarnOv, true);
+  }
+  pw_dirty();
+}
+
+static void predict_sw_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+  if (!g_tLoaded || !g_tcfg.predictOn) { pw_show_switches(); return; }
+  g_tcfg.predictTune = lv_obj_has_state(g_swPredict, LV_STATE_CHECKED);
+  pw_dirty();
+}
+
+static void pw_cal_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) pwc_open();
+}
+
+static void pw_warn_ok_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) set_shown(g_pwWarnOv, false);
+}
+
+static lv_obj_t *mk_small_switch(lv_obj_t *c, int x, int y, lv_event_cb_t cb) {
+  lv_obj_t *s = lv_switch_create(c);
+  lv_obj_set_size(s, 72, 38);
+  lv_obj_set_pos(s, x, y);
+  lv_obj_set_style_bg_color(s, C_GREY, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(s, C_BLUE, (lv_style_selector_t)(LV_PART_INDICATOR | LV_STATE_CHECKED));
+  lv_obj_add_event_cb(s, cb, LV_EVENT_VALUE_CHANGED, NULL);
+  return s;
 }
 
 static void mk_bbw_card(lv_obj_t *page, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
-  lv_obj_t *t = mk_label(c, "BREW BY WEIGHT", FONT_S, C_DIM);
+  lv_obj_t *t = mk_label(c, "PREDICTED WEIGHT", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
-  lv_obj_t *u = mk_label(c, "Ask the cup\nweight after a\npredicted shot", FONT_XS, C_TEXT);
-  lv_obj_set_pos(u, 16, 44);
-  g_swPredict = lv_switch_create(c);
-  lv_obj_set_size(g_swPredict, 84, 44);
-  lv_obj_set_pos(g_swPredict, 142, 52);
-  lv_obj_set_style_bg_color(g_swPredict, C_GREY, LV_PART_MAIN);
-  lv_obj_set_style_bg_color(g_swPredict, C_BLUE, (lv_style_selector_t)(LV_PART_INDICATOR | LV_STATE_CHECKED));
-  lv_obj_add_event_cb(g_swPredict, predict_sw_cb, LV_EVENT_VALUE_CHANGED, NULL);
-  g_bbwNote = mk_label(c, "", FONT_XS, C_DIM);
-  lv_obj_align(g_bbwNote, LV_ALIGN_TOP_MID, 0, 120);
-  mk_btn(c, "CALIBRATE", 14, 144, 214, 80, C_BTN, C_TEXT, FONT_M, bbw_cal_cb, NULL);
+  lv_obj_t *u = mk_label(c, "Use predicted\nweight", FONT_XS, C_TEXT);
+  lv_obj_set_pos(u, 16, 50);
+  g_swPredictOn = mk_small_switch(c, 154, 52, predict_on_cb);
+  g_pwAskLbl = mk_label(c, "Ask the cup\nweight after\neach shot", FONT_XS, C_TEXT);
+  lv_obj_set_pos(g_pwAskLbl, 16, 104);
+  g_swPredict = mk_small_switch(c, 154, 114, predict_sw_cb);
+  mk_btn(c, "CALIBRATE", 14, 176, 214, 48, C_BTN, C_TEXT, FONT_S, pw_cal_cb, NULL);
+}
+
+static lv_obj_t *mk_overlay();
+// The warning when predicted weight is switched on (Skorch, 2026-12-20).
+static void pw_warn_build() {
+  g_pwWarnOv = mk_overlay();
+  lv_obj_t *b = mk_card(g_pwWarnOv, 162, 70, 700, 460);
+  lv_obj_t *t = mk_label(b, "PREDICTED WEIGHT: USE WITH CAUTION", FONT_M, C_AMBER);
+  lv_obj_set_pos(t, 24, 18);
+  lv_obj_t *m = mk_label(b,
+      "With no scale, shots now stop at a weight worked out from the pump. Until it is calibrated for your machine it may be well out.\n\n"
+      "1  It needs the pressure release valve (version 2 board).\n"
+      "2  Ask the cup weight is now on too. For the next 10 shots, weigh the cup on kitchen scales and enter it when asked. Turn it off once your answers are close.\n"
+      "3  Got a Bluetooth scale or the load cell? Run CALIBRATE as well.\n"
+      "4  Tap SAVE to keep it.", FONT_S, C_TEXT);
+  lv_label_set_long_mode(m, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(m, 652);
+  lv_obj_set_pos(m, 24, 62);
+  mk_btn(b, "OK", 24, 372, 652, 68, C_GREEN, C_WHITE, FONT_L, pw_warn_ok_cb, NULL);
 }
 
 // TUNING:   Brew Temp   - Steam Temp    - Brew Weight    - Machine config (Save)
@@ -2746,6 +2799,7 @@ static void ui_tick(lv_timer_t *t) {
   flush_tick(d, online);
   predict_tick(d, online);
   opv_tick();
+  pwc_tick();
   photos_tick(online);
 
   // connection indicator and banner (red strip of the machine's active errors while online)
@@ -3193,9 +3247,9 @@ static void wifi_tick(int link, const MachineData &d, bool online) {
 
 // ---------------------------------------------------------------- init -----
 // ------------------------------------------ predicted weight: the cup ------
-// After a shot that stopped on predicted weight, with "ask the cup weight" on (Tuning,
-// BREW BY WEIGHT), the machine asks what the cup weighed. It starts at the weight the shot
-// aimed for; the machine puts half the difference into its trim (as the web page does).
+// After a predicted shot (once the brew switch is off), with "ask the cup weight" on (Tuning >
+// ADVANCED, PREDICTED WEIGHT), the machine asks what the cup weighed. It starts at what it
+// predicted; the machine puts half the difference into its trim (as the web page does).
 static lv_obj_t *g_pdOv = NULL, *g_pdAim, *g_pdVal, *g_pdDiff, *g_pdMsg;
 static float     g_pdCupG = 0, g_pdShownFor = -1;
 static bool      g_pdBusy = false;
@@ -3206,9 +3260,9 @@ static void pd_show_value() {
   snprintf(b, sizeof(b), "%.1f g", (double)g_pdCupG);
   set_text(g_pdVal, b);
   const float diff = roundf((g_pdCupG - g_pdShownFor) * 10.0f) / 10.0f;
-  if (fabsf(diff) < 0.05f) { set_fg(g_pdDiff, C_GREEN); set_text(g_pdDiff, "On target"); }
+  if (fabsf(diff) < 0.05f) { set_fg(g_pdDiff, C_GREEN); set_text(g_pdDiff, "Spot on"); }
   else {
-    snprintf(b, sizeof(b), "%.1f g too %s", (double)fabsf(diff), diff > 0 ? "much" : "little");
+    snprintf(b, sizeof(b), "%.1f g %s than predicted", (double)fabsf(diff), diff > 0 ? "more" : "less");
     set_fg(g_pdDiff, C_AMBER);
     set_text(g_pdDiff, b);
   }
@@ -3281,7 +3335,7 @@ static void predict_tick(const MachineData &d, bool online) {
   g_pdShownFor = d.predictAskTargetG;
   g_pdCupG = roundf(d.predictAskTargetG * 10.0f) / 10.0f;
   char b[160];
-  snprintf(b, sizeof(b), "The shot aimed for %.1f g. Weigh what is in the cup (not the cup itself) and set it here.", (double)d.predictAskTargetG);
+  snprintf(b, sizeof(b), "I predicted this shot at %.1f g. Weigh what is in the cup (not the cup itself) and set it here.", (double)d.predictAskTargetG);
   set_text(g_pdAim, b);
   set_fg(g_pdMsg, C_DIM);
   set_text(g_pdMsg, "");
@@ -3676,6 +3730,178 @@ static void opv_tick() {
   }
 }
 
+// ------------------------------------ calibrating predicted weight (card) ----
+// The machine's calibration (machine V2.3.9, /api/flowtest), the same as its web page
+// calibrate.html: 1 the pump test (a jug on a Bluetooth scale or the load cell), 2 test
+// shots (logged; cup weights from the scale or the cup-weight pop-up), and the numbers in
+// use (BUILT-IN goes back to Skorch's). The fits are worked out on the machine.
+static lv_obj_t *g_pwcOv = NULL, *g_pwcFlowStatus, *g_pwcMeasured, *g_pwcFlowSave, *g_pwcLogSw, *g_pwcLogStatus,
+                *g_pwcShots, *g_pwcFit, *g_pwcShotSave, *g_pwcInUse, *g_pwcBuiltIn;
+static bool      g_pwcPosting = false, g_pwcSureBuiltIn = false;
+static char      g_pwcNote[128] = "";
+static uint32_t  g_pwcNoteAt = 0, g_pwcSureAt = 0;
+
+static void pwc_note(const char *t) { snprintf(g_pwcNote, sizeof(g_pwcNote), "%s", t); g_pwcNoteAt = lv_tick_get(); set_text(g_pwcFlowStatus, t); }
+static void pwc_send(const char *json) { g_pwcPosting = true; net_pcal_post(json); }
+
+static void pwc_btn_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  CalState s;
+  const bool have = net_pcal_get(s);
+  switch ((intptr_t)lv_event_get_user_data(e)) {
+    case 0:                                                        // START
+      if (have && s.brewSwitchOn) { pwc_note("Turn the brew switch off first"); break; }
+      pwc_send("{\"action\":\"arm\"}");
+      pwc_note("Ready: portafilter out, jug on the scale, then brew switch on");
+      break;
+    case 1: pwc_send("{\"action\":\"stop\"}"); pwc_note("Stopped"); break;                                        // STOP
+    case 2: pwc_send("{\"action\":\"saveFlow\"}"); pwc_note("Saved: the pump test is now the flow table"); break;  // SAVE PUMP TEST
+    case 3: pwc_send("{\"action\":\"saveShots\"}"); pwc_note("Saved: the shot fit is in use, the trim back to 0"); break;
+    case 4:                                                        // BUILT-IN: tap twice
+      if (!g_pwcSureBuiltIn || lv_tick_elaps(g_pwcSureAt) > 3000) {
+        g_pwcSureBuiltIn = true;
+        g_pwcSureAt = lv_tick_get();
+        set_text(btn_label(g_pwcBuiltIn), "TAP AGAIN");
+        set_bg(g_pwcBuiltIn, C_RED);
+        set_fg(btn_label(g_pwcBuiltIn), C_WHITE);
+        break;
+      }
+      g_pwcSureBuiltIn = false;
+      pwc_send("{\"action\":\"builtIn\"}");
+      pwc_note("Back to the built-in numbers");
+      break;
+  }
+}
+
+static void pwc_log_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+  pwc_send(lv_obj_has_state(g_pwcLogSw, LV_STATE_CHECKED) ? "{\"action\":\"log\",\"on\":true}" : "{\"action\":\"log\",\"on\":false}");
+}
+
+static void pwc_close_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  CalState s;
+  if (net_pcal_get(s) && (!strcmp(s.phase, "settle") || !strcmp(s.phase, "zero") || !strcmp(s.phase, "pump") || !strcmp(s.phase, "drain")))
+    net_pcal_post("{\"action\":\"stop\"}");                       // never leave the pump running behind a closed card
+  net_pcal_watch(false);
+  set_shown(g_pwcOv, false);
+}
+
+static void pwc_open() {
+  if (!g_pwcOv) return;
+  g_pwcNote[0] = 0;
+  g_pwcSureBuiltIn = false;
+  set_text(g_pwcFlowStatus, "Looking for the machine...");
+  net_pcal_watch(true);
+  set_shown(g_pwcOv, true);
+}
+
+static lv_obj_t *pwc_text(lv_obj_t *c, const char *txt, int y, const lv_font_t *f, lv_color_t col) {
+  lv_obj_t *l = mk_label(c, txt, f, col);
+  lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(l, 452);
+  lv_obj_set_pos(l, 16, y);
+  return l;
+}
+
+static void pwc_build() {
+  g_pwcOv = lv_obj_create(lv_layer_top());
+  lv_obj_set_pos(g_pwcOv, 0, 0);
+  lv_obj_set_size(g_pwcOv, SCR_W, SCR_H);
+  lv_obj_set_style_bg_color(g_pwcOv, C_BG, 0);
+  lv_obj_set_style_bg_opa(g_pwcOv, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(g_pwcOv, 0, 0);
+  lv_obj_set_style_radius(g_pwcOv, 0, 0);
+  lv_obj_set_style_pad_all(g_pwcOv, 0, 0);
+  lv_obj_clear_flag(g_pwcOv, LV_OBJ_FLAG_SCROLLABLE);
+
+  // 1. the pump test
+  lv_obj_t *c = mk_card(g_pwcOv, 16, 16, 484, 568);
+  lv_obj_t *t = mk_label(c, "1  PUMP TEST", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  pwc_text(c, "Needs a Bluetooth scale or the load cell.", 44, FONT_XS, C_AMBER);
+  pwc_text(c, "1  Portafilter out. An empty 1 litre jug on the scale,\n    under the group.\n"
+              "2  Tap START, then turn the brew switch on and\n    leave it on (about 4 minutes).\n"
+              "3  When it says All done, brew switch off, empty\n    the jug. Twice is better.", 72, FONT_XS, C_TEXT);
+  mk_btn(c, "START", 16, 222, 220, 60, C_GREEN, C_WHITE, FONT_M, pwc_btn_cb, (void *)(intptr_t)0);
+  mk_btn(c, "STOP", 248, 222, 220, 60, C_RED, C_WHITE, FONT_M, pwc_btn_cb, (void *)(intptr_t)1);
+  g_pwcFlowStatus = pwc_text(c, "", 298, FONT_S, C_BLUE);
+  g_pwcMeasured = pwc_text(c, "", 400, FONT_XS, C_DIM);
+  g_pwcFlowSave = mk_btn(c, "SAVE PUMP TEST", 16, 484, 452, 68, C_BLUE, C_WHITE, FONT_M, pwc_btn_cb, (void *)(intptr_t)2);
+
+  // 2. test shots, and the numbers in use
+  lv_obj_t *g = mk_card(g_pwcOv, 516, 16, 492, 568);
+  lv_obj_t *t2 = mk_label(g, "2  TEST SHOTS", FONT_S, C_DIM);
+  lv_obj_set_pos(t2, 16, 12);
+  mk_btn(g, "CLOSE", 352, 10, 124, 52, C_BTN, C_TEXT, FONT_M, pwc_close_cb, NULL);
+  pwc_text(g, "Any scale. No Bluetooth scale or load cell?\nAnswer the cup-weight pop-up after each shot.", 70, FONT_XS, C_AMBER);
+  pwc_text(g, "1  Switch LOG SHOTS on.\n2  Pull 10 shots as normal, quick and slow.\n3  Tap SAVE SHOT FIT.", 116, FONT_XS, C_TEXT);
+  lv_obj_t *ll = mk_label(g, "LOG SHOTS", FONT_M, C_TEXT);
+  lv_obj_set_pos(ll, 16, 196);
+  g_pwcLogSw = mk_small_switch(g, 160, 192, pwc_log_cb);
+  g_pwcLogStatus = mk_label(g, "", FONT_XS, C_BLUE);
+  lv_obj_set_pos(g_pwcLogStatus, 250, 202);
+  g_pwcShots = pwc_text(g, "", 244, FONT_XS, C_TEXT);
+  g_pwcFit = pwc_text(g, "", 296, FONT_XS, C_TEXT);
+  g_pwcInUse = pwc_text(g, "", 380, FONT_XS, C_DIM);
+  g_pwcShotSave = mk_btn(g, "SAVE SHOT FIT", 16, 484, 264, 68, C_BLUE, C_WHITE, FONT_M, pwc_btn_cb, (void *)(intptr_t)3);
+  g_pwcBuiltIn = mk_btn(g, "BUILT-IN", 292, 484, 184, 68, C_BTN, C_TEXT, FONT_S, pwc_btn_cb, (void *)(intptr_t)4);
+  lv_obj_add_flag(g_pwcOv, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void pwc_enable(lv_obj_t *b, bool on) {
+  if (on) lv_obj_clear_state(b, LV_STATE_DISABLED); else lv_obj_add_state(b, LV_STATE_DISABLED);
+  lv_obj_set_style_opa(b, on ? LV_OPA_COVER : LV_OPA_40, 0);
+}
+
+static void pwc_tick() {
+  if (!g_pwcOv || lv_obj_has_flag(g_pwcOv, LV_OBJ_FLAG_HIDDEN)) return;
+  if (g_pwcSureBuiltIn && lv_tick_elaps(g_pwcSureAt) > 3000) {
+    g_pwcSureBuiltIn = false;
+    set_text(btn_label(g_pwcBuiltIn), "BUILT-IN");
+    set_bg(g_pwcBuiltIn, C_BTN);
+    set_fg(btn_label(g_pwcBuiltIn), C_TEXT);
+  }
+  char m[96];
+  if (g_pwcPosting) {
+    const int ps = net_pcal_post_status(m, sizeof(m));
+    if (ps == PRED_FAILED) { char b[128]; snprintf(b, sizeof(b), "Not done: %s", m); pwc_note(b); g_pwcPosting = false; }
+    else if (ps != PRED_OK) return;
+    else g_pwcPosting = false;
+  }
+  CalState s;
+  if (!net_pcal_get(s)) return;
+  char b[256];
+  // the pump test
+  const bool running = !strcmp(s.phase, "settle") || !strcmp(s.phase, "zero") || !strcmp(s.phase, "pump") || !strcmp(s.phase, "drain");
+  if (g_pwcNote[0] && lv_tick_elaps(g_pwcNoteAt) < 5000) set_text(g_pwcFlowStatus, g_pwcNote);
+  else if (s.armed && !s.brewSwitchOn) set_text(g_pwcFlowStatus, "Now turn the brew switch on, and leave it on");
+  else if (!strcmp(s.phase, "pump") || !strcmp(s.phase, "drain")) { snprintf(b, sizeof(b), "%s: %.1f g", s.message, (double)s.liveG); set_text(g_pwcFlowStatus, b); }
+  else if (!s.scale && !running) set_text(g_pwcFlowStatus, "No scale answering: connect the Bluetooth scale, or check the load cell");
+  else set_text(g_pwcFlowStatus, strcmp(s.phase, "idle") || s.armed ? s.message : "");
+  if (s.measured) snprintf(b, sizeof(b), "%d powers measured. SAVE PUMP TEST uses their averages.", s.measured);
+  else            snprintf(b, sizeof(b), "Nothing measured yet.");
+  set_text(g_pwcMeasured, b);
+  pwc_enable(g_pwcFlowSave, s.flowOk && !running);
+  // test shots
+  if (s.logOn) lv_obj_add_state(g_pwcLogSw, LV_STATE_CHECKED); else lv_obj_clear_state(g_pwcLogSw, LV_STATE_CHECKED);
+  set_text(g_pwcLogStatus, s.logging ? "Logging this shot..." : s.logOn ? "Pull a shot" : "");
+  if (!s.shots) snprintf(b, sizeof(b), "No shots logged yet.");
+  else if (s.lastCupG > 0) snprintf(b, sizeof(b), "%d shot%s logged, %d with a cup weight.\nLast: predicted %.1f g, in the cup %.1f g.", s.shots, s.shots > 1 ? "s" : "", s.withCup, (double)s.lastPredictedG, (double)s.lastCupG);
+  else snprintf(b, sizeof(b), "%d shot%s logged, %d with a cup weight.\nLast: predicted %.1f g, no cup weight yet.", s.shots, s.shots > 1 ? "s" : "", s.withCup, (double)s.lastPredictedG);
+  set_text(g_pwcShots, b);
+  if (s.fitOk) snprintf(b, sizeof(b), "In use, these shots are off by about %.1f g.\nWith the fit: about %.1f g (%.1f g + %.2f g/s above 7 bar).", (double)s.rmsNowG, (double)s.rmsFitG, (double)s.fitRetainG, (double)s.fitLossGPerS);
+  else if (s.withCup) snprintf(b, sizeof(b), "In use, these shots are off by about %.1f g.\n%d more with a cup weight to go.", (double)s.rmsNowG, s.needShots - s.withCup);
+  else b[0] = 0;
+  set_text(g_pwcFit, b);
+  set_fg(g_pwcFit, s.fitOk ? C_GREEN : C_TEXT);
+  pwc_enable(g_pwcShotSave, s.fitOk);
+  snprintf(b, sizeof(b), "Predicted weight %s, ask the cup weight %s (Tuning > ADVANCED).\nNumbers: %s. Held back %.1f g + %.2f g/s above 7 bar.\nLearnt trim %+.1f g.",
+           s.on ? "on" : "off", s.ask ? "on" : "off", s.builtIn ? "built in" : "your own", (double)s.retainG, (double)s.highLossGPerS, (double)s.trimG);
+  set_text(g_pwcInUse, b);
+}
+
+
 void ui_init() {
   g_graphSecs = load_graph_secs();                // before the graph is created
   g_dark = load_dark();                           // before anything is drawn
@@ -3709,6 +3935,8 @@ void ui_init() {
   flush_build();     // under the alert pop-ups, so an error still shows on top
   predict_build();   // the same: under the alerts
   opv_build();
+  pwc_build();
+  pw_warn_build();
   alerts_build();
 
   show_page(0);

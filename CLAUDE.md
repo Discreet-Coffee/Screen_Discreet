@@ -48,23 +48,17 @@ shows heads-ups and good news at the top for 3 s, plus its own "No Wi-Fi" and "M
 (after 5 s). Same rules as the machine's web page (`alerts.js`). Code: the alerts section
 of `screen_discreet_ui.cpp`.
 
-## Pressure profiles
-
-The Profiles tab lists the profiles on the machine (Classic first) with a graph of the
-chosen one, and Use / Edit / Copy / Delete, + New and From template. The editor (page 5,
-no tab: the Profiles tab stays lit and leads back, dropping unsaved changes) has the name
-(on-screen keyboard), temperature, stop weight, dump or ramp down, the graph and a row
-of step cards; tapping a card opens the step panel. The machine checks every profile it
-is sent (its profile.h) and the screen shows its reason if it refuses one. The Brew
-page's profile line opens the Profiles tab, and the Controls tiles a profile sets are
-greyed out. Code: the "pressure profiles" section of `screen_discreet_ui.cpp`, and the
-profile calls in `screen_discreet_net.cpp`.
-
 ## Limits and calibration
 
 The setting limits come from the machine (`/api/limits`, read once it is found; the same
-values are built in as a fallback). The Defaults page has a scale calibration card that
-always uses 400 g. The Brew page has PROFILES at the top and TARE and FLUSH at the bottom (Pause never worked mid-shot and is gone). Flush mode is a full-screen card (`flush_` code in `screen_discreet_ui.cpp`); error E10 gets a CONTINUE WITH SHOT button in the pop-up.
+values are built in as a fallback). Pages (Skorch, 2026-12-20, V1.4.9): the Tuning tab (called Defaults until V1.4.7) has brew temp,
+steam temp, brew weight, SAVE; PID, ADVANCED, Wi-Fi, dark mode (V1.4.10). PID: Kp, Ki, Kd, SAVE; PID only, BACK.
+ADVANCED: temp offset, weight offset, graph time, SAVE; scale calibration (always 400 g), the OPV
+check (TEST OPV: a full-screen card, `opv_` code, `/api/opvcheck`, machine V2.3.8+), PREDICTED WEIGHT
+(V1.4.11, machine V2.3.9: "Use predicted weight", off by default, switching it on shows a warning
+`pw_warn_` and turns "ask the cup weight" on; both saved with SAVE; CALIBRATE opens a full-screen
+card, `pwc_` code, `net_pcal_` calls, `/api/flowtest`), BACK. After a predicted shot with "ask" on,
+once the brew switch is off, a pop-up says what it predicted and asks what the cup weighed (`/api/predict`). The Brew page has PROFILES at the top and TARE and FLUSH at the bottom (Pause never worked mid-shot and is gone). Flush mode is a full-screen card (`flush_` code in `screen_discreet_ui.cpp`); error E10 gets a CONTINUE WITH SHOT button in the pop-up.
 
 ## Open work
 
@@ -85,20 +79,7 @@ it opens Wi-Fi setup first). Wi-Fi setup no longer opens by itself unless neithe
 found for 30 s, and "Discreet Coffee" in its list can't be saved as your Wi-Fi. Updates over
 Wi-Fi restart whenever the screen's network changes. Tested by Skorch 2026-12-09: all worked.
 
-V1.3.1 (needs machine V2.2.1): the top bar says "Discreet AP" on the machine's network. The
-Wi-Fi setup screen has MACHINE WI-FI: the same list, but the details go to the machine
-(`net_machine_wifi`, POST `/api/wifi`), which saves and joins them at once while keeping
-"Discreet Coffee" on. The screen follows `wifi.tryId` / `wifi.tryState` in `/api/status`: joined,
-it saves the same network for itself and moves to it (the machine closes its own network 15 s
-later); failed, nothing changes. Until then the screen also tries that network if the
-machine's disappears. Released 2026-12-09 (v1.3.1, full flash file on the Release); MACHINE WI-FI tested by Skorch the same day: wrong password, right password, restart; all worked.
-
-V1.3.2 (2026-12-09, flashed to Skorch's screen, not tested yet): when Wi-Fi setup opened by itself (nothing saved,
-no network for 30 s, e.g. the screen switched on before the machine), it scans again every 15 s
-and closes by itself once "Discreet Coffee" appears, so the screen joins the machine. It stays
-open once the user taps a network or MACHINE WI-FI, and is never closed when opened by hand.
-
-V1.3.3 (2026-12-10, built, not flashed or tested yet): Wi-Fi scan fix. A new screen with nothing
+V1.3.3 (2026-12-10): Wi-Fi scan fix, kept here as a warning. A new screen with nothing
 saved, near a machine already on home Wi-Fi, listed no networks at all (a builder's report): the
 Wi-Fi library retries "network not found" in the background for ever (auto-reconnect), so the chip
 was always busy joining "Discreet Coffee" and every scan failed. Now a failed join is stopped
@@ -109,14 +90,6 @@ Released 2026-12-10 as v1.3.3 (Latest; the website's screen download points at i
 full flash file is the arduino-cli `.ino.merged.bin` with the trailing blank (0xFF) space cut off
 at the next 4 KB after the app (1.5 MB, not 16 MB): same bytes, and esptool-js "Erase all" wipes
 the rest. Do the same for future releases.
-
-V1.4.0 (2026-12-11, in development on the `dev` branch, `main` stays at the released version: not flashed or tested; needs machine
-V2.3.0): predicted weight. The weight tile shows PREDICT when the machine predicts the weight with no
-scale (`/api/status` scaleSource "predict"), and has an ON/OFF switch bottom left (commands
-`weightOn` / `weightOff`, saved on the machine, ignored while the brew switch is on; WEIGHT OFF on the
-label). E10's button says CONTINUE WITH PREDICT when the machine's advice mentions predicted weight
-(once its numbers are measured), else CONTINUE WITH SHOT. App file in the workspace:
-`tools/test_round_V2.3.0/Screen_Discreet_V1.4.0_app.bin`.
 
 ## Photo frame (2026-12-17, branch `photo-frame`, built, not flashed or tested)
 

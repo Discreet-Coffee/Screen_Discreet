@@ -107,7 +107,7 @@ static bool pollValues() {
   d.steaming         = doc["steaming"] | false;
   JsonObject ask     = doc["predictAsk"];
   d.predictAsk       = ask["pending"] | false;
-  d.predictAskTargetG = ask["targetG"] | 0.0f;
+  d.predictAskTargetG = ask["predictedG"] | (ask["targetG"] | 0.0f);   // what it predicted (machine V2.3.9; older: the target)
   const char* src    = doc["scaleSource"] | "";
   d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : strcmp(src, "predict") == 0 ? 3 : 0;
   d.weightOn         = doc["weightOn"] | true;
@@ -258,6 +258,7 @@ static void loadConfig() {
   c.weightOffset  = doc["weightOffsetG"] | 0.0f;
   c.PIDonly       = doc["pidOnly"] | false;
   c.predictTune   = doc["predictTune"] | false;
+  c.predictOn     = doc["predictOn"] | false;
   c.setpoint      = doc["brewTempC"] | liveSetpoint;
   c.targetWeight  = doc["targetWeightG"] | liveTarget;
   c.loaded        = true;
@@ -285,6 +286,7 @@ static void saveConfig() {
   doc["weightOffsetG"] = c.weightOffset;
   doc["pidOnly"]       = c.PIDonly;
   doc["predictTune"]   = c.predictTune;
+  doc["predictOn"]     = c.predictOn;
   doc["brewTempC"]     = (int)lroundf(c.setpoint);       // default brew temp
   doc["targetWeightG"] = (int)lroundf(c.targetWeight);   // default brew weight
 
@@ -603,6 +605,81 @@ static void processOpv() {
   pollOpv();
 }
 
+// ------------------------------------- calibrating predicted weight ----
+#define CAL_POLL_MS 700
+static volatile bool g_pcalWatch = false;
+static uint32_t      g_pcalLastPoll = 0;
+static CalState      g_pcal;
+static volatile bool g_pcalPostReq = false;
+static char          g_pcalPostJson[64] = "";
+static volatile int  g_pcalPostState = PRED_IDLE;
+static char          g_pcalPostMessage[96] = "";
+
+static void pollPcal() {
+  String body;
+  if (!httpGet("/api/flowtest", body)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return;
+  CalState s;
+  s.valid = true;
+  JsonObject fl = doc["flow"];
+  s.armed = fl["armed"] | false;
+  s.scale = fl["scale"] | false;
+  s.liveG = fl["liveG"] | 0.0f;
+  copyText(s.phase, sizeof(s.phase), fl["phase"] | "");
+  copyText(s.message, sizeof(s.message), fl["message"] | "");
+  s.brewSwitchOn = doc["live"]["brewSwitchOn"] | false;
+  s.flowOk = doc["flowFit"]["ok"] | false;
+  s.measured = s.flowOk ? (int)doc["flowFit"]["table"].size() : 0;
+  JsonObject lg = doc["log"];
+  s.logOn = lg["on"] | false;
+  s.logging = lg["logging"] | false;
+  JsonArray shots = lg["shots"];
+  s.shots = shots.size();
+  if (s.shots > 0) {
+    JsonObject last = shots[s.shots - 1];
+    s.lastPredictedG = last["predictedG"] | -1.0f;
+    const float cup = last["cupG"] | -1.0f, sc = last["scaleG"] | -1.0f;
+    s.lastCupG = cup >= 0 ? cup : sc;
+  }
+  JsonObject sf = doc["shotFit"];
+  s.fitOk = sf["ok"] | false;
+  s.withCup = sf["shots"] | 0;
+  s.needShots = sf["needShots"] | 4;
+  s.fitRetainG = sf["retainG"] | 0.0f;
+  s.fitLossGPerS = sf["highLossGPerS"] | 0.0f;
+  s.rmsNowG = sf["rmsNowG"] | 0.0f;
+  s.rmsFitG = sf["rmsFitG"] | 0.0f;
+  JsonObject m = doc["model"];
+  s.on = m["ready"] | false;
+  s.ask = m["ask"] | false;
+  s.builtIn = m["builtIn"] | true;
+  s.retainG = m["retainG"] | 0.0f;
+  s.highLossGPerS = m["highLossGPerS"] | 0.0f;
+  s.trimG = m["trimG"] | 0.0f;
+  lock();
+  g_pcal = s;
+  unlock();
+}
+
+static void processPcal() {
+  if (g_pcalPostReq) {
+    g_pcalPostReq = false;
+    String json = g_pcalPostJson, body;
+    const int code = httpRequest("POST", "/api/flowtest", &json, &body);
+    JsonDocument r;
+    const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+    lock();
+    g_pcalPostState = code == 200 ? PRED_OK : PRED_FAILED;
+    copyText(g_pcalPostMessage, sizeof(g_pcalPostMessage), code == 200 ? "" : parsed ? (r["error"] | "the machine did not answer") : "the machine did not answer");
+    unlock();
+    g_pcalLastPoll = 0;
+  }
+  if (!g_pcalWatch || millis() - g_pcalLastPoll < CAL_POLL_MS) return;
+  g_pcalLastPoll = millis();
+  pollPcal();
+}
+
 // ----------------------------------------------------------- connection ----
 // ---- Wi-Fi details (typed in on the screen, kept in its own memory) ----
 static char          g_ssid[33] = "", g_pass[65] = "";
@@ -869,6 +946,7 @@ static void netTask(void*) {
     processCalibration();
     processPredict();
     processOpv();
+    processPcal();
 
     if (!g_limitsLoaded && millis() - g_limitsTriedAt > 5000) { g_limitsTriedAt = millis(); loadLimits(); }
     if (g_cfgLoadRequested) { g_cfgLoadRequested = false; loadConfig(); }
@@ -1184,6 +1262,36 @@ int net_opv_post_status(char* message, size_t n) {
   lock();
   const int s = g_opvPostState;
   if (message && n) copyText(message, n, g_opvPostMessage);
+  unlock();
+  return s;
+}
+
+// ---- calibrating predicted weight ----
+void net_pcal_watch(bool on) {
+  if (on && !g_pcalWatch) { lock(); g_pcal = CalState(); unlock(); g_pcalLastPoll = 0; }
+  g_pcalWatch = on;
+}
+
+bool net_pcal_get(CalState& out) {
+  lock();
+  out = g_pcal;
+  unlock();
+  return out.valid;
+}
+
+void net_pcal_post(const char* json) {
+  lock();
+  copyText(g_pcalPostJson, sizeof(g_pcalPostJson), json);
+  g_pcalPostState = PRED_SENDING;
+  g_pcalPostMessage[0] = 0;
+  unlock();
+  g_pcalPostReq = true;
+}
+
+int net_pcal_post_status(char* message, size_t n) {
+  lock();
+  const int s = g_pcalPostState;
+  if (message && n) copyText(message, n, g_pcalPostMessage);
   unlock();
   return s;
 }

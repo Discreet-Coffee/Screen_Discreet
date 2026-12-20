@@ -67,6 +67,7 @@ struct MachineConfig {
   float    setpoint = 0, targetWeight = 0;   // saved defaults: brew temp and brew weight
   bool     PIDonly = false;
   bool     predictTune = false;  // ask the cup weight after each predicted shot (machine V2.3.0)
+  bool     predictOn = false;    // predicted weight may stop a shot (machine V2.3.9; off by default)
 };
 
 // ---- alerts (/api/alerts) ----
@@ -227,3 +228,27 @@ bool net_opv_get(OpvState& out);
 int  net_opv_rows(int from, int16_t* tDs, int16_t* bar10, int max);   // copies readings from `from` on
 void net_opv_post(const char* json);                // {"action":...}: start, stop, answer, water
 int  net_opv_post_status(char* message, size_t n);  // PRED_... codes; the machine's reason when it refused
+
+// ---- calibrating predicted weight (/api/flowtest, machine V2.3.9) ----
+// A summary of what the machine's calibration page shows; the fits are worked out on the machine.
+struct CalState {
+  bool  valid = false;          // read at least once since net_pcal_watch(true)
+  bool  armed = false, scale = false, brewSwitchOn = false;
+  char  phase[8] = "";          // idle, settle, zero, pump, drain, done
+  char  message[96] = "";
+  float liveG = 0;
+  int   measured = 0;           // powers the pump test has measured (flowFit rows)
+  bool  flowOk = false;         // SAVE PUMP TEST possible
+  bool  logOn = false, logging = false;
+  int   shots = 0;              // logged shots in the list
+  int   withCup = 0, needShots = 4;
+  bool  fitOk = false;
+  float fitRetainG = 0, fitLossGPerS = 0, rmsNowG = 0, rmsFitG = 0;
+  float lastPredictedG = -1, lastCupG = -1;   // the newest logged shot
+  bool  on = false, ask = false, builtIn = true;
+  float retainG = 0, highLossGPerS = 0, trimG = 0;
+};
+void net_pcal_watch(bool on);
+bool net_pcal_get(CalState& out);
+void net_pcal_post(const char* json);                 // {"action":...}: arm, stop, log, saveFlow, saveShots, builtIn
+int  net_pcal_post_status(char* message, size_t n);   // PRED_... codes
