@@ -108,6 +108,16 @@ static bool pollValues() {
   JsonObject ask     = doc["predictAsk"];
   d.predictAsk       = ask["pending"] | false;
   d.predictAskTargetG = ask["predictedG"] | (ask["targetG"] | 0.0f);   // what it predicted (machine V2.3.9; older: the target)
+  d.learning         = ask["learning"] | false;          // machine V2.3.12
+  d.learnDone        = ask["done"] | true;
+  d.learnShots       = ask["shots"] | 0;
+  d.learnNeed        = ask["need"] | 5;
+  JsonObject rep     = ask["report"];
+  d.reportPending    = rep["pending"] | false;
+  d.reportCupG       = rep["cupG"] | 0.0f;
+  d.reportPredictedG = rep["predictedG"] | 0.0f;
+  copyText(d.reportBy, sizeof(d.reportBy), rep["by"] | "scale");
+  d.predictOnNow     = doc["settings"]["predictOn"] | false;
   const char* src    = doc["scaleSource"] | "";
   d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : strcmp(src, "predict") == 0 ? 3 : 0;
   d.weightOn         = doc["weightOn"] | true;
@@ -257,7 +267,6 @@ static void loadConfig() {
   c.steamSetpoint = doc["steamTempC"] | 0.0f;
   c.weightOffset  = doc["weightOffsetG"] | 0.0f;
   c.PIDonly       = doc["pidOnly"] | false;
-  c.predictTune   = doc["predictTune"] | false;
   c.predictOn     = doc["predictOn"] | false;
   c.logShots      = doc["logShots"] | false;
   c.setpoint      = doc["brewTempC"] | liveSetpoint;
@@ -286,7 +295,6 @@ static void saveConfig() {
   doc["steamTempC"]    = c.steamSetpoint;
   doc["weightOffsetG"] = c.weightOffset;
   doc["pidOnly"]       = c.PIDonly;
-  doc["predictTune"]   = c.predictTune;
   doc["predictOn"]     = c.predictOn;
   doc["brewTempC"]     = (int)lroundf(c.setpoint);       // default brew temp
   doc["targetWeightG"] = (int)lroundf(c.targetWeight);   // default brew weight
@@ -498,7 +506,7 @@ static volatile bool g_predReq = false;
 static float         g_predCupG = 0;
 static bool          g_predSkip = false;
 static volatile int  g_predState = PRED_IDLE;
-static float         g_predChangeG = 0;
+static int           g_predShots = 0;
 static char          g_predMessage[96] = "";
 
 static void processPredict() {
@@ -515,7 +523,7 @@ static void processPredict() {
   lock();
   if (code == 200) {
     g_predState = PRED_OK;
-    g_predChangeG = parsed ? (r["changeG"] | 0.0f) : 0.0f;
+    g_predShots = parsed ? (r["shots"] | 0) : 0;
     g_predMessage[0] = 0;
   } else {
     g_predState = PRED_FAILED;
@@ -653,11 +661,14 @@ static void pollPcal() {
   s.rmsFitG = sf["rmsFitG"] | 0.0f;
   JsonObject m = doc["model"];
   s.on = m["ready"] | false;
-  s.ask = m["ask"] | false;
+  s.learning = m["learning"] | false;
   s.builtIn = m["builtIn"] | true;
   s.retainG = m["retainG"] | 0.0f;
   s.highLossGPerS = m["highLossGPerS"] | 0.0f;
-  s.trimG = m["trimG"] | 0.0f;
+  JsonObject ln = doc["learn"];
+  s.learnShots = ln["shots"] | 0;
+  s.learnNeed = ln["need"] | 5;
+  s.learnDone = ln["done"] | true;
   lock();
   g_pcal = s;
   unlock();
@@ -1218,10 +1229,10 @@ void net_predict_answer(float cupG, bool skip) {
   g_predReq = true;
 }
 
-int net_predict_status(float* changeG, char* message, size_t n) {
+int net_predict_status(int* shots, char* message, size_t n) {
   lock();
   const int s = g_predState;
-  if (changeG) *changeG = g_predChangeG;
+  if (shots) *shots = g_predShots;
   if (message && n) copyText(message, n, g_predMessage);
   unlock();
   return s;

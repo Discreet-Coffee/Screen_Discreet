@@ -34,10 +34,17 @@ struct MachineData {
   bool     flushMode = false;     // flush mode: the brew switch just runs the pump
   bool     brewOn = false;        // the brew switch is on
   bool     steaming = false;
-  // predicted weight tuning (machine V2.3.0): after a predicted shot with "ask the cup weight"
-  // on, the machine waits for what the cup weighed (net_predict_answer)
+  // predicted weight learning (machine V2.3.12, Skorch 2026-12-21): after a logged shot with no
+  // scale the machine waits for what was in the cup (net_predict_answer); after one weighed by a
+  // Bluetooth scale or the load cell it reports the weight against the prediction (OK = skip).
   bool     predictAsk = false;
   float    predictAskTargetG = 0;
+  bool     predictOnNow = false;  // predicted weight switched on (status settings)
+  bool     learning = false, learnDone = true;   // learning on; the first 5 shots done
+  int      learnShots = 0, learnNeed = 5;
+  bool     reportPending = false;
+  float    reportCupG = 0, reportPredictedG = 0;
+  char     reportBy[20] = "";
   // pressure profile: the selected one ("" = Classic), and during a profile shot the
   // step running (1-based, 0 otherwise), how many steps, and the target pressure now
   char     profileName[41] = "";
@@ -66,9 +73,8 @@ struct MachineConfig {
   float    offset = 0, steamSetpoint = 0, weightOffset = 0;
   float    setpoint = 0, targetWeight = 0;   // saved defaults: brew temp and brew weight
   bool     PIDonly = false;
-  bool     predictTune = false;  // ask the cup weight after each predicted shot (machine V2.3.0)
   bool     predictOn = false;    // predicted weight may stop a shot (machine V2.3.9; off by default)
-  bool     logShots = false;     // LOG SHOTS (machine V2.3.11): the ask switch works with it too. Read only
+  bool     logShots = false;     // learning (LOG SHOTS, machine V2.3.11). Read only: switched with net_pcal_post
 };
 
 // ---- alerts (/api/alerts) ----
@@ -205,7 +211,7 @@ bool net_get_limits(MachineLimits& out, uint32_t lastVersion);   // true (and fi
 // The answer to "what did the cup weigh?" (MachineData.predictAsk), or skip this shot.
 enum { PRED_IDLE = 0, PRED_SENDING = 1, PRED_OK = 2, PRED_FAILED = 3 };
 void net_predict_answer(float cupG, bool skip);
-int  net_predict_status(float* changeG, char* message, size_t n);   // PRED_..., the trim change, the machine's reason
+int  net_predict_status(int* shots, char* message, size_t n);   // PRED_..., learning shots with a cup weight so far, the machine's reason
 void net_predict_clear();
 
 // ---- the pressure sensor / OPV check (/api/opvcheck, machine V2.3.7) ----
@@ -246,10 +252,12 @@ struct CalState {
   bool  fitOk = false;
   float fitRetainG = 0, fitLossGPerS = 0, rmsNowG = 0, rmsFitG = 0;
   float lastPredictedG = -1, lastCupG = -1;   // the newest logged shot
-  bool  on = false, ask = false, builtIn = true;
-  float retainG = 0, highLossGPerS = 0, trimG = 0;
+  bool  on = false, learning = false, builtIn = true;
+  float retainG = 0, highLossGPerS = 0;
+  int   learnShots = 0, learnNeed = 5;
+  bool  learnDone = true;
 };
 void net_pcal_watch(bool on);
 bool net_pcal_get(CalState& out);
-void net_pcal_post(const char* json);                 // {"action":...}: arm, stop, log, saveFlow, saveShots, builtIn
+void net_pcal_post(const char* json);                 // {"action":...}: arm, stop, log (learning), saveFlow, builtIn
 int  net_pcal_post_status(char* message, size_t n);   // PRED_... codes

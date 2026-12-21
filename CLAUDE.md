@@ -72,9 +72,12 @@ steam temp, brew weight, SAVE; PID, ADVANCED, Wi-Fi, dark mode (V1.4.10). PID: K
 ADVANCED: temp offset, weight offset, graph time, SAVE; scale calibration (always 400 g), the OPV
 check (TEST OPV: a full-screen card, `opv_` code, `/api/opvcheck`, machine V2.3.8+), PREDICTED WEIGHT
 (V1.4.11, machine V2.3.9: "Use predicted weight", off by default, switching it on shows a warning
-`pw_warn_` and turns "ask the cup weight" on; both saved with SAVE; CALIBRATE opens a full-screen
-card, `pwc_` code, `net_pcal_` calls, `/api/flowtest`), BACK. V1.4.12 (machine V2.3.11): the ask switch also works when LOG SHOTS is on (`logShots` in the config, read only; LOG SHOTS is set from the card), and closing the card reloads the config. After a predicted shot with "ask" on,
-once the brew switch is off, a pop-up says what it predicted and asks what the cup weighed (`/api/predict`). The Brew page has PROFILES at the top and TARE and FLUSH at the bottom (Pause never worked mid-shot and is gone). Flush mode is a full-screen card (`flush_` code in `screen_discreet_ui.cpp`); error E10 gets a CONTINUE WITH SHOT button in the pop-up.
+`pw_warn_`, saved with SAVE; CALIBRATE opens a full-screen card, `pwc_` code, `net_pcal_` calls,
+`/api/flowtest`), BACK. V1.4.13 (machine V2.3.12, learning): the second switch is LEARNING, sent at once
+(`{"action":"log"}`), read from the status `predictAsk` (learning, shots, need, done); locked on during the
+first 5 shots. After a learning shot, once the brew switch is off, the `pd_` pop-up asks what was in the cup
+(no scale, `/api/predict`) or reports the scale's weight against the prediction (OK = skip); after the first
+5, I'M HAPPY saves and switches learning off. The Brew page has PROFILES at the top and TARE and FLUSH at the bottom (Pause never worked mid-shot and is gone). Flush mode is a full-screen card (`flush_` code in `screen_discreet_ui.cpp`); error E10 gets a CONTINUE WITH SHOT button in the pop-up.
 
 ## Open work
 

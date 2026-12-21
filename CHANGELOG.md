@@ -9,6 +9,17 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.4.13 (2026-12-21) - flashed 2026-12-21
+
+**Predicted weight learning.** Needs machine V2.3.12.
+
+- Tuning > ADVANCED > PREDICTED WEIGHT: the "ask the cup weight" switch is now LEARNING (log every shot), switched at once. During the first learning it shows "Learning, 2 of 5 shots" and stays on.
+- The warning when predicted weight is switched on explains learning.
+- After a learning shot with no scale: "I predicted X g. What was in the cup?", with a note to pull at least 5 shots, aim for within 3 g, and learn again after new beans or a new grind. After a shot weighed by a Bluetooth scale or the load cell: SHOT WEIGHED, the weight against the prediction, OK.
+- Once the first 5 shots are done, I'M HAPPY: STOP LEARNING saves the answer and switches learning off.
+- The calibration card's TEST SHOTS is now LEARNING; SAVE SHOT FIT is gone (the machine refits after every shot).
+- Checked: builds with 0 warnings. Flashed; not yet checked on the screen by Skorch.
+
 ## V1.4.12 (2026-12-21) - flashed 2026-12-21
 
 **The "ask the cup weight" switch works with LOG SHOTS.** Needs machine V2.3.11.
