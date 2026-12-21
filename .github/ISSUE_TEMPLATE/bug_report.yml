@@ -1,0 +1,71 @@
+name: Bug report
+description: Something on the touchscreen didn't work as it should
+title: "Bug: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. The more of this you can fill in, the quicker it can be found.
+        Not sure it's a bug, or need help with a build? Ask on the [Discord](https://discreetcoffee.co.uk/discord) first.
+        Don't include your Wi-Fi password.
+  - type: input
+    id: screen
+    attributes:
+      label: Touchscreen version
+      description: The line at the bottom of the screen's Tuning page, "Screen V1.5.0 ... Machine V2.4.0"
+      placeholder: V1.5.0
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Machine firmware version
+      description: On the same line, after "Machine"
+      placeholder: V2.4.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, and what the machine did. Times help (for example "12 s into the shot").
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: input
+    id: restart
+    attributes:
+      label: Last restart of the machine (if it matters)
+      description: Under the version at the bottom of the machine's web page, Tuning tab, "Last restart:"
+  - type: input
+    id: beeps
+    attributes:
+      label: Beep code or error shown
+      description: For example "2 long, 3 short" or E3. Leave empty if none.
+  - type: dropdown
+    id: scale
+    attributes:
+      label: Scale
+      options:
+        - None (predicted weight or no weight stop)
+        - Bluetooth scale
+        - Load cell
+  - type: dropdown
+    id: again
+    attributes:
+      label: Does it happen again?
+      options:
+        - Every time
+        - Sometimes
+        - Only once so far
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: A photo of the screen is the most useful thing. Drag files in here.
