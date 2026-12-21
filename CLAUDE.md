@@ -19,6 +19,16 @@ professional embedded developer, so explain things in plain English).
   Screen Libs from Waveshare). Never use `../../libraries/discreet_libraries/`.
 - Git: its own repository, https://github.com/Discreet-Coffee/Screen_Discreet
 
+## Branches and commits (Skorch, 2026-12-21)
+
+- `main` = the last public release (what builders get). `dev` = all work in progress: commit
+  here. When the dev work is finished and released, dev is merged into main. A short-lived
+  branch only for an experiment that might be thrown away. On GitHub, main, dev and the `v*`
+  tags cannot be deleted or force-pushed (rulesets), so history is never lost.
+- Commit subjects: a flashed version is "V2.x.y: what it does" (screen "V1.x.y: ..."); anything
+  else is "fix: / feat: / docs: / test: / chore: what it does". Every code change has a body
+  saying why and how it was tested.
+
 ## Every version: changelog, commit, tag (Skorch, 2026-12-21)
 
 Each flashed version gets an entry in CHANGELOG.md (what changed, why, checked, the machine
