@@ -259,6 +259,7 @@ static void loadConfig() {
   c.PIDonly       = doc["pidOnly"] | false;
   c.predictTune   = doc["predictTune"] | false;
   c.predictOn     = doc["predictOn"] | false;
+  c.logShots      = doc["logShots"] | false;
   c.setpoint      = doc["brewTempC"] | liveSetpoint;
   c.targetWeight  = doc["targetWeightG"] | liveTarget;
   c.loaded        = true;

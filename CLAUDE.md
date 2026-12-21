@@ -19,6 +19,12 @@ professional embedded developer, so explain things in plain English).
   Screen Libs from Waveshare). Never use `../../libraries/discreet_libraries/`.
 - Git: its own repository, https://github.com/Discreet-Coffee/Screen_Discreet
 
+## Every version: changelog, commit, tag (Skorch, 2026-12-21)
+
+Each flashed version gets an entry in CHANGELOG.md (what changed, why, checked, the machine
+version it needs), one commit named "V1.x.y: ..." and an annotated tag `v1.x.y`, pushed with
+the branch.
+
 ## Ring fence
 
 This project is separate from the machine firmware (`../Discreet_V2.0/`, its own repo).
@@ -57,7 +63,7 @@ ADVANCED: temp offset, weight offset, graph time, SAVE; scale calibration (alway
 check (TEST OPV: a full-screen card, `opv_` code, `/api/opvcheck`, machine V2.3.8+), PREDICTED WEIGHT
 (V1.4.11, machine V2.3.9: "Use predicted weight", off by default, switching it on shows a warning
 `pw_warn_` and turns "ask the cup weight" on; both saved with SAVE; CALIBRATE opens a full-screen
-card, `pwc_` code, `net_pcal_` calls, `/api/flowtest`), BACK. After a predicted shot with "ask" on,
+card, `pwc_` code, `net_pcal_` calls, `/api/flowtest`), BACK. V1.4.12 (machine V2.3.11): the ask switch also works when LOG SHOTS is on (`logShots` in the config, read only; LOG SHOTS is set from the card), and closing the card reloads the config. After a predicted shot with "ask" on,
 once the brew switch is off, a pop-up says what it predicted and asks what the cup weighed (`/api/predict`). The Brew page has PROFILES at the top and TARE and FLUSH at the bottom (Pause never worked mid-shot and is gone). Flush mode is a full-screen card (`flush_` code in `screen_discreet_ui.cpp`); error E10 gets a CONTINUE WITH SHOT button in the pop-up.
 
 ## Open work

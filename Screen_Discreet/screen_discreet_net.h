@@ -68,6 +68,7 @@ struct MachineConfig {
   bool     PIDonly = false;
   bool     predictTune = false;  // ask the cup weight after each predicted shot (machine V2.3.0)
   bool     predictOn = false;    // predicted weight may stop a shot (machine V2.3.9; off by default)
+  bool     logShots = false;     // LOG SHOTS (machine V2.3.11): the ask switch works with it too. Read only
 };
 
 // ---- alerts (/api/alerts) ----

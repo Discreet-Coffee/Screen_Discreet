@@ -1175,10 +1175,11 @@ static void pw_show_switches() {
   else                  lv_obj_clear_state(g_swPredictOn, LV_STATE_CHECKED);
   if (g_tcfg.predictTune) lv_obj_add_state(g_swPredict, LV_STATE_CHECKED);
   else                    lv_obj_clear_state(g_swPredict, LV_STATE_CHECKED);
-  if (g_tcfg.predictOn) lv_obj_clear_state(g_swPredict, LV_STATE_DISABLED);
-  else                  lv_obj_add_state(g_swPredict, LV_STATE_DISABLED);
-  lv_obj_set_style_opa(g_swPredict, g_tcfg.predictOn ? LV_OPA_COVER : LV_OPA_40, 0);
-  lv_obj_set_style_text_opa(g_pwAskLbl, g_tcfg.predictOn ? LV_OPA_COVER : LV_OPA_40, 0);
+  const bool askUsable = g_tcfg.predictOn || g_tcfg.logShots;   // predicted weight, or LOG SHOTS (V1.4.12)
+  if (askUsable) lv_obj_clear_state(g_swPredict, LV_STATE_DISABLED);
+  else           lv_obj_add_state(g_swPredict, LV_STATE_DISABLED);
+  lv_obj_set_style_opa(g_swPredict, askUsable ? LV_OPA_COVER : LV_OPA_40, 0);
+  lv_obj_set_style_text_opa(g_pwAskLbl, askUsable ? LV_OPA_COVER : LV_OPA_40, 0);
 }
 
 static void pw_dirty() {
@@ -1201,7 +1202,7 @@ static void predict_on_cb(lv_event_t *e) {
 
 static void predict_sw_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
-  if (!g_tLoaded || !g_tcfg.predictOn) { pw_show_switches(); return; }
+  if (!g_tLoaded || (!g_tcfg.predictOn && !g_tcfg.logShots)) { pw_show_switches(); return; }
   g_tcfg.predictTune = lv_obj_has_state(g_swPredict, LV_STATE_CHECKED);
   pw_dirty();
 }
@@ -3785,6 +3786,7 @@ static void pwc_close_cb(lv_event_t *e) {
     net_pcal_post("{\"action\":\"stop\"}");                       // never leave the pump running behind a closed card
   net_pcal_watch(false);
   set_shown(g_pwcOv, false);
+  if (!g_tDirty) net_request_config_load();                    // LOG SHOTS may have turned "ask the cup weight" on
 }
 
 static void pwc_open() {
@@ -3835,7 +3837,7 @@ static void pwc_build() {
   lv_obj_set_pos(t2, 16, 12);
   mk_btn(g, "CLOSE", 352, 10, 124, 52, C_BTN, C_TEXT, FONT_M, pwc_close_cb, NULL);
   pwc_text(g, "Any scale. No Bluetooth scale or load cell?\nAnswer the cup-weight pop-up after each shot.", 70, FONT_XS, C_AMBER);
-  pwc_text(g, "1  Switch LOG SHOTS on.\n2  Pull 10 shots as normal, quick and slow.\n3  Tap SAVE SHOT FIT.", 116, FONT_XS, C_TEXT);
+  pwc_text(g, "1  Switch LOG SHOTS on. It stays on: the last\n    30 shots are kept through restarts.\n2  Pull shots over the coming days, quick and slow.\n3  4 or more with a weight: SAVE SHOT FIT.", 116, FONT_XS, C_TEXT);
   lv_obj_t *ll = mk_label(g, "LOG SHOTS", FONT_M, C_TEXT);
   lv_obj_set_pos(ll, 16, 196);
   g_pwcLogSw = mk_small_switch(g, 160, 192, pwc_log_cb);

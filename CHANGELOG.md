@@ -1,0 +1,80 @@
+# Discreet touchscreen: changelog
+
+One entry per version, newest first. Each flashed version has a git tag of the same name
+(for example `v1.4.12`), so you can see exactly what code was on the screen:
+`git checkout v1.4.12`, or compare two versions with `git diff v1.4.11 v1.4.12`.
+
+Each entry says what changed, why, how it was checked, and which machine version it
+needs. The machine firmware has its own changelog in the Discreet_v2.0 repository.
+
+---
+
+## V1.4.12 (2026-12-21) - flashed 2026-12-21
+
+**The "ask the cup weight" switch works with LOG SHOTS.** Needs machine V2.3.11.
+
+- The ask switch on Tuning > ADVANCED > PREDICTED WEIGHT works when predicted weight or LOG SHOTS is on (it was greyed out unless predicted weight was on).
+- The calibration card's steps say LOG SHOTS stays on and the last 30 shots are kept through restarts.
+- Closing the calibration card reloads the machine's settings, so a switch the machine turned on shows straight away.
+- Checked: builds with 0 warnings. Flashed; not yet checked on the screen by Skorch.
+
+## V1.4.11 (2026-12-20) - flashed 2026-12-21
+
+**PREDICTED WEIGHT tile, its warning, and the calibration card.** Needs machine V2.3.9 (V2.3.10 for the E10 fix).
+
+- Tuning > ADVANCED: "Use predicted weight" (off by default; switching it on shows a "use with caution" warning and turns "ask the cup weight" on), "Ask the cup weight", and CALIBRATE.
+- CALIBRATE opens a full-screen card: 1 the pump test (START, STOP, SAVE PUMP TEST), 2 test shots (LOG SHOTS, the shots and fit, SAVE SHOT FIT), the numbers in use, BUILT-IN (tap twice).
+- The cup question says "I predicted this shot at X g".
+- Later the same version (code review): the E10 button says CONTINUE WITH PREDICT only when predicted weight is switched on (before, always).
+- Checked: builds with 0 warnings.
+
+## V1.4.10 (2026-12-20) - flashed 2026-12-20
+
+- The PID tile says "Kp, Ki, Kd and PID only mode"; Wi-Fi in slot 6 and dark mode in slot 7; smaller BACK buttons.
+
+## V1.4.9 (2026-12-20) - flashed 2026-12-20
+
+**Tuning, PID and Advanced pages with BACK; OPV RESET and start warning.** Needs machine V2.3.8.
+
+- Tuning: brew temp, steam temp, brew weight, SAVE; PID, ADVANCED, dark mode, Wi-Fi. PID: Kp, Ki, Kd, SAVE; PID only, BACK. Advanced: temp offset, weight offset, graph time, SAVE; scale, OPV, brew by weight, BACK (Skorch's order).
+- OPV card: RESET, the warning before START; switching modes clears the last result.
+
+## V1.4.8 (2026-12-20)
+
+- The OPV check as numbered steps, top to bottom, the same as the machine's web page.
+
+## V1.4.7 (2026-12-20)
+
+- Defaults becomes Tuning, with the OPV check (TEST OPV, a full-screen card), brew by weight and the cup-weight pop-up. Needs machine V2.3.7.
+
+## V1.4.6 (2026-12-18) - flashed 2026-12-18
+
+- The photo frame's status line comes off the info bar (the frame works).
+
+## V1.4.5 (2026-12-18) - flashed 2026-12-18
+
+- The machine's memory line comes off the info bar (it ran to three lines). The machine still warns by itself (H7).
+
+## V1.4.4 (2026-12-18) - flashed 2026-12-18
+
+- The graph holds still after a shot until the next one; a 0 g target is no longer plotted (it drew a vertical green line).
+- The own-network pop-up says its password is the public default (the machine audit's S2).
+
+## V1.4.3 (2026-12-18) - flashed 2026-12-18
+
+**The photo frame works.** Tested on Skorch's screen.
+
+- Photo frame (first built 2026-12-17): with the machine out of reach for 1 minute and no touches for 1 minute, the photos in the root of the screen's SD card are shown, 10 s each. The decoder's memory moved to PSRAM (it failed with "not enough memory").
+- "No Wi-Fi" waits 20 s, and closes when Wi-Fi joins.
+- Also in this build: the overnight audit's screen fixes (2026-12-16; REVIEW_REPORT.md): old button taps are not sent hours later, machine error pop-ups come in front, room for the longest alert advice, 0 warnings, less redrawing.
+
+## V1.4.0 (2026-12-11)
+
+**Development start.** Needs machine V2.3.0.
+
+- ON/OFF switch on the weight card; PREDICT and WEIGHT OFF labels; E10 pop-up offers to continue.
+- V1.4.1 and V1.4.2: test builds on the way to V1.4.3, no separate record.
+
+## V1.3.3 and earlier
+
+Public releases: see the GitHub Releases page and the tags `v1.3.1`, `v1.1.1`, `v1-compatible`, `v2.0-first-good-shot`. V1.3.3 (2026-12-10) fixed the Wi-Fi scan on a new screen.
