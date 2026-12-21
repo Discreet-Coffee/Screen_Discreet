@@ -4,7 +4,7 @@ Branch `audit/optimisation-2026-12-15`, made from `dev` at `bda0d22` (V1.4.0 in 
 Safety tag `pre-audit-2026-12-15` marks the starting point. Nothing was pushed, tagged for
 release, flashed or uploaded. `dev` and `main` were not changed. The combined summary of both
 repos is in `../AUDIT_SUMMARY.md` (the `GIT` folder, outside both repos). The machine's own
-report is `../Discreet_V2.0/REVIEW_REPORT.md` on its audit branch.
+report is `docs/REVIEW_REPORT.md` in the machine repository (Discreet_v2.0).
 
 This file is updated as the work goes, so it is current even if the session stops early.
 
