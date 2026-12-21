@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Help with a build, or a question
+    url: https://discreetcoffee.co.uk/discord
+    about: Ask on the Discord. Quicker for questions, wiring and setup.
+  - name: No GitHub account? Report it on the website
+    url: https://discreetcoffee.co.uk/contact?reason=bug
+    about: The contact form has a "Report a bug" option.
+  - name: A problem with the machine or its web page
+    url: https://github.com/Discreet-Coffee/Discreet_v2.0/issues/new/choose
+    about: The machine firmware has its own repository.
