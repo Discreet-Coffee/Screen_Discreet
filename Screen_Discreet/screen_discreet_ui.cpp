@@ -3939,7 +3939,11 @@ static int       g_instSeen = 0;
 static char      g_instOwnNote[140] = "";
 static uint32_t  g_instOwnNoteAt = 0;
 
-static void inst_send(const char *action) { g_instPosting = true; net_inst_post(action); }
+static void inst_send(const char *action) {
+  g_instPosting = true;
+  if (!strcmp(action, "start")) { set_text(g_instStatus, "Starting..."); set_fg(g_instStatus, C_BLUE); }   // the tap shows at once
+  net_inst_post(action);
+}
 
 static void inst_btn_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
@@ -4014,26 +4018,24 @@ static void inst_build() {
   lv_obj_t *c = mk_card(g_instOv, 16, 16, 400, 568);
   lv_obj_t *t = mk_label(c, "NEW INSTALL TEST", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
-  inst_wrap(c, "1  Fill the tank. Portafilter out, tap FLUSH on the Brew page, and run water until it comes out steadily.\n"
-               "2  Brew switch off. Blind basket in, locked firmly.\n"
-               "3  Stay with the machine, and keep this open.\n"
-               "4  Tap START, then turn the brew switch on and leave it on until you're told.", 16, 38, 368, FONT_XS, C_TEXT);
-  g_instStart = mk_btn(c, "START", 16, 166, 180, 56, C_GREEN, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)0);
-  mk_btn(c, "STOP", 204, 166, 180, 56, C_RED, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)1);
+  inst_wrap(c, "1  Fill the tank\n"
+               "2  Blind basket in, locked firmly\n"
+               "3  Tap START, then turn the brew switch on", 16, 40, 368, FONT_XS, C_TEXT);
+  g_instStart = mk_btn(c, "START", 16, 112, 180, 60, C_GREEN, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)0);
+  mk_btn(c, "STOP", 204, 112, 180, 60, C_RED, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)1);
+  g_instStatus = inst_wrap(c, "", 16, 186, 368, FONT_S, C_BLUE);       // right under START (Skorch, V1.4.15)
   for (int i = 0; i < INST_LINES; i++) {
     g_instName[i] = mk_label(c, "", FONT_S, C_TEXT);
-    lv_obj_set_pos(g_instName[i], 16, 236 + i * 27);
+    lv_obj_set_pos(g_instName[i], 16, 386 + i * 28);
     g_instRes[i] = mk_label(c, "", FONT_S, C_DIM);
-    lv_obj_align(g_instRes[i], LV_ALIGN_TOP_RIGHT, -16, 236 + i * 27);
+    lv_obj_align(g_instRes[i], LV_ALIGN_TOP_RIGHT, -16, 386 + i * 28);
   }
-  g_instNote = inst_wrap(c, "", 16, 410, 368, FONT_XS, C_RED);
 
   lv_obj_t *g = mk_card(g_instOv, 432, 16, 576, 568);
   g_instGraphTitle = mk_label(g, "", FONT_S, C_DIM);
   lv_obj_set_pos(g_instGraphTitle, 16, 12);
   mk_btn(g, "CLOSE", 436, 10, 124, 52, C_BTN, C_TEXT, FONT_M, inst_btn_cb, (void *)(intptr_t)2);
-  g_instStatus = inst_wrap(g, "", 16, 72, 544, FONT_M, C_BLUE);
-  lv_obj_set_style_text_align(g_instStatus, LV_TEXT_ALIGN_CENTER, 0);
+  g_instNote = inst_wrap(g, "", 16, 72, 544, FONT_XS, C_AMBER);         // something to check (a 9 bar OPV)
   g_instChart = lv_chart_create(g);
   lv_obj_set_pos(g_instChart, 48, 134);
   lv_obj_set_size(g_instChart, 512, 366);
@@ -4108,10 +4110,11 @@ static void inst_tick() {
   const bool heating = !strcmp(s.phase, "heat"), failed = !strcmp(s.phase, "failed");
   if (s.running) g_instEndShown = false;
 
-  if (g_instOwnNote[0] && lv_tick_elaps(g_instOwnNoteAt) < 6000) set_text(g_instStatus, g_instOwnNote);
-  else set_text(g_instStatus, failed ? "Stopped: see the note on the left" : s.message);
-  set_text(g_instNote, failed ? s.message : s.warning);
-  set_fg(g_instNote, failed ? C_RED : C_AMBER);
+  // under START: a refusal for 6 s, else what the machine says (after START: "Test started. Now turn the brew switch on...")
+  const bool own = g_instOwnNote[0] && lv_tick_elaps(g_instOwnNoteAt) < 6000;
+  set_text(g_instStatus, own ? g_instOwnNote : s.message);
+  set_fg(g_instStatus, own || failed ? C_RED : !strcmp(s.phase, "armed") ? C_GREEN : C_BLUE);
+  set_text(g_instNote, s.warning);
   set_opa(g_instStart, s.running ? LV_OPA_40 : LV_OPA_COVER);
 
   inst_line(0, "Pressure, 3 to 10 bar", s.pressure, climbing);

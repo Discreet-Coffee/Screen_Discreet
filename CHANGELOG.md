@@ -9,6 +9,15 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.4.15 (2026-12-22) - flashed 2026-12-22
+
+**The new install card: START shows at once, and shorter steps.** For machine V2.3.14.
+
+- The steps are now: fill the tank, blind basket in, START then the brew switch (Skorch).
+- What the machine says is right under START: "Starting..." on the tap, then "Test started. Now turn the brew switch on, and leave it on" in green. Refusals and failures are there too, in red, and larger than before.
+- Something to check (a 9 bar OPV) shows above the graph.
+- Checked: builds with 0 warnings. Flashed over Wi-Fi and answering; the card has not been looked at on the screen yet.
+
 ## V1.4.14 (2026-12-22) - flashed 2026-12-22
 
 **The new install test, the question in Maintenance, and the 3-way valve relay switch.** Needs machine V2.3.13.

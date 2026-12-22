@@ -83,7 +83,7 @@ V1.4.14 (machine V2.3.13): the scale tile is 3-WAY VALVE / LOAD CELL with the re
 `valveRelayOn`/`Off`; the OPV check and predicted weight need it on). NEW INSTALL above BACK on ADVANCED opens the
 `inst_` card (`/api/installtest`, `net_inst_` calls); it is read only while open, and the machine stops heating if
 nobody asks for 5 minutes. `maint_`: a shot in Maintenance waits for CANCEL or CONTINUE. `note_show()` is a small
-message with OK. The profile list's first `builtIn` names (Maintenance) cannot be edited or deleted.
+message with OK. V1.4.15: the card's status (`g_instStatus`) is under START. The profile list's first `builtIn` names (Maintenance) cannot be edited or deleted.
 
 ## Open work
 
