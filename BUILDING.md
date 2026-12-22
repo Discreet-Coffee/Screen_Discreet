@@ -26,8 +26,15 @@ Never use the machine's libraries (`libraries/discreet_libraries`).
 `bash tools/build_screen.sh <label> [clean]` (Git Bash, from this repository). It uses the IDE's
 board packages with an empty Arduino user folder, so only the screen's libraries are seen, and
 writes the firmware to `<workspace>/tools/screen_build/sb/Screen_Discreet.ino.bin` and the log to
-`tools/screen_build/logs/screen_<label>.log`. Build with `clean` before flashing (about 4
+`tools/screen_build/logs/screen_<label>.log`. The script maps drives V: (the workspace) and U: (the
+folder that holds Arduino15), so no personal folder name ends up in the .bin; it refuses one that has any. Build with `clean` before flashing (about 4
 minutes). Expect `sketch_warnings=0`.
+
+## The full flash file for a release
+
+Take `Screen_Discreet.ino.merged.bin` from the build folder and cut off the blank space (0xFF) from the
+next 4 KB after the app: 1.7 MB instead of 16 MB, the same bytes. Check that 0x9000 to 0xE000 is blank
+(that is where a saved Wi-Fi would be).
 
 ## Flashing over Wi-Fi
 

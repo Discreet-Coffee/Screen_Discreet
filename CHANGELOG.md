@@ -9,6 +9,17 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.5.0 (2026-12-22) - public release
+
+**Everything since the last public release, V1.3.3 (10 December).** For machine V2.4.0: update both together. The detail is in the entries below.
+
+- **New:** the new install test (Tuning, ADVANCED, NEW INSTALL), the pressure and OPV test, predicted weight with its learning and calibration, the "3-way valve relay fitted" switch, the question before a shot in Maintenance, a switch on the weight card that turns all weighing off, and a photo frame for when the machine is off.
+- **Changed:** Defaults is now Tuning, with PID and ADVANCED pages of their own. Maintenance is listed first in Profiles.
+- **Fixed:** button taps made while the machine is off are not sent later, machine errors come in front of other cards, the graph holds still after a shot, and FLUSH waits for the machine before it says to switch on.
+- **Upgrading:** a 3-way valve relay fitted? Switch "3-way valve relay fitted" on (Tuning, ADVANCED), or shots no longer let the pressure go.
+- The code is V1.4.16 with the new version number. The build no longer leaves folder names from the PC inside the firmware file (tools/build_screen.sh).
+- **Not checked on the screen yet:** the flush card (V1.4.16) and the last part of the new install test.
+
 ## V1.4.16 (2026-12-22) - flashed 2026-12-22
 
 **The flush card waits for the machine.** For machine V2.3.15.
