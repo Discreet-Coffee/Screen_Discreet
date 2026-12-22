@@ -406,19 +406,31 @@ static void steam_cb(lv_event_t *e) {
 }
 
 // ---- flush mode: a full-screen card; the brew switch just runs the pump ----
-static lv_obj_t *g_flushOv = NULL, *g_flushState = NULL;
+// After a tap it waits for the machine to say so before asking for the brew switch (Skorch, V1.4.16): the
+// switch could get there first, and the machine then started a normal shot.
+#define FLUSH_WAIT_MS 8000
+static void note_show(const char *title, const char *text);
+static lv_obj_t *g_flushOv = NULL, *g_flushState = NULL, *g_flushTitle = NULL, *g_flushText = NULL;
 static uint32_t  g_flushTapAt = 0;       // the machine's answer is ignored for a moment after a tap
-static bool      g_flushWanted = false;
+static bool      g_flushWanted = false, g_flushWaiting = false;
 
 static void flush_show(bool on) {
   if (!g_flushOv) return;
+  if (on) {
+    set_text(g_flushTitle, g_flushWaiting ? "GETTING READY..." : "FLUSH MODE ON");
+    set_text(g_flushText, g_flushWaiting ? "Leave the brew switch off until this says FLUSH MODE ON."
+                                         : "Turn the brew switch on to flush the group head.\n"
+                                           "The pump runs until you turn it off.\n"
+                                           "No scale, no profile and no shot checks while this is on.");
+    if (g_flushWaiting) set_text(g_flushState, "");
+  }
   set_shown(g_flushOv, on);
 }
 
 static void flush_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
   net_send_command("flushOn");
-  g_flushWanted = true;
+  g_flushWanted = g_flushWaiting = true;
   g_flushTapAt = lv_tick_get();
   flush_show(true);
 }
@@ -426,7 +438,7 @@ static void flush_cb(lv_event_t *e) {
 static void flush_stop_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
   net_send_command("flushOff");
-  g_flushWanted = false;
+  g_flushWanted = g_flushWaiting = false;
   g_flushTapAt = lv_tick_get();
   flush_show(false);
 }
@@ -440,14 +452,11 @@ static void flush_build() {
   lv_obj_set_style_border_width(g_flushOv, 0, 0);
   lv_obj_set_style_radius(g_flushOv, 0, 0);
   lv_obj_clear_flag(g_flushOv, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_t *t = mk_label(g_flushOv, "FLUSH MODE ON", FONT_XL, C_BLUE);
-  lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 90);
-  lv_obj_t *m = mk_label(g_flushOv,
-      "Turn the brew switch on to flush the group head.\n"
-      "The pump runs until you turn it off.\n"
-      "No scale, no profile and no shot checks while this is on.", FONT_M, C_TEXT);
-  lv_obj_set_style_text_align(m, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(m, LV_ALIGN_TOP_MID, 0, 180);
+  g_flushTitle = mk_label(g_flushOv, "", FONT_XL, C_BLUE);
+  lv_obj_align(g_flushTitle, LV_ALIGN_TOP_MID, 0, 90);
+  g_flushText = mk_label(g_flushOv, "", FONT_M, C_TEXT);
+  lv_obj_set_style_text_align(g_flushText, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(g_flushText, LV_ALIGN_TOP_MID, 0, 180);
   g_flushState = mk_label(g_flushOv, "", FONT_L, C_AMBER);
   lv_obj_set_width(g_flushState, 600);
   lv_obj_set_style_text_align(g_flushState, LV_TEXT_ALIGN_CENTER, 0);
@@ -460,9 +469,15 @@ static void flush_build() {
 // Follows the machine (so a restart, which ends flush mode, closes the card).
 static void flush_tick(const MachineData &d, bool online) {
   if (!g_flushOv) return;
-  if (online && lv_tick_elaps(g_flushTapAt) > 2000) g_flushWanted = d.flushMode;
+  if (g_flushWaiting) {
+    if (online && d.flushMode) g_flushWaiting = false;
+    else if (lv_tick_elaps(g_flushTapAt) > FLUSH_WAIT_MS) {
+      g_flushWanted = g_flushWaiting = false;
+      note_show("FLUSH MODE DID NOT START", "The machine did not answer. Check it is on, then tap FLUSH again.");
+    }
+  } else if (online && lv_tick_elaps(g_flushTapAt) > 2000) g_flushWanted = d.flushMode;
   flush_show(g_flushWanted);
-  if (!g_flushWanted) return;
+  if (!g_flushWanted || g_flushWaiting) return;
   char b[40];
   if (online && d.brewOn) snprintf(b, sizeof(b), "Flushing  %d s", d.actime);
   else                    snprintf(b, sizeof(b), "Brew switch off");

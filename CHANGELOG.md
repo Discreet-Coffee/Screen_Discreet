@@ -9,6 +9,14 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.4.16 (2026-12-22) - flashed 2026-12-22
+
+**The flush card waits for the machine.** For machine V2.3.15.
+
+- After FLUSH it says GETTING READY... and to leave the brew switch off, until the machine confirms flush mode; then FLUSH MODE ON as before. It used to ask for the brew switch at once, and the switch could get there before the command: the machine then ran a normal shot (Skorch, 2026-12-22).
+- No answer in 8 s: the card closes, with a message.
+- Checked: builds with 0 warnings. Flashed over Wi-Fi and answering; the card has not been looked at on the screen yet.
+
 ## V1.4.15 (2026-12-22) - flashed 2026-12-22
 
 **The new install card: START shows at once, and shorter steps.** For machine V2.3.14.
