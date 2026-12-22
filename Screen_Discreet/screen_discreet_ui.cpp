@@ -219,6 +219,8 @@ static void build_advanced_page(lv_obj_t *page); // opened from Tuning, ADVANCED
 static void predict_tick(const MachineData &d, bool online);   // the cup weight pop-up
 static void opv_tick();                                         // the OPV check card
 static void pwc_tick();                                         // the predicted weight calibration card
+static void inst_open();                                        // the new install test card
+static void inst_tick();
 static void build_profiles_page(lv_obj_t *page);
 static void build_editor_page(lv_obj_t *page);
 static void profiles_on_show();
@@ -1074,19 +1076,32 @@ static void mk_wifi_card(lv_obj_t *page, int slot) {
 }
 
 // BACK: slot 8 of every page opened from Tuning.
-static void mk_back_card(lv_obj_t *page, int slot) {
+// On Advanced it also has NEW INSTALL, the test for a newly built machine (Skorch, V1.4.14).
+static void inst_open_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) inst_open();
+}
+
+static void mk_back_card(lv_obj_t *page, int slot, bool install = false) {
   int x, y;
   slot_pos(slot, &x, &y);
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
-  lv_obj_t *t = mk_label(c, "BACK", FONT_S, C_DIM);
+  lv_obj_t *t = mk_label(c, install ? "NEW MACHINE / BACK" : "BACK", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
+  if (install) mk_btn(c, "NEW INSTALL", 14, 48, 214, 80, C_BLUE, C_WHITE, FONT_M, inst_open_cb, NULL);
   mk_btn(c, LV_SYMBOL_LEFT "  TUNING", 14, 144, 214, 80, C_BTN, C_TEXT, FONT_M, open_page_cb, (void *)(intptr_t)PAGE_TUNING);
 }
 
 // "Scale calibration" (load cell): tare the empty scale, put 400 g on, calibrate.
 // The machine averages its readings, checks they are steady and saves the result.
 #define CAL_WEIGHT_G 400
-static lv_obj_t *g_calStatus = NULL;
+static lv_obj_t *g_calStatus = NULL, *g_calInfo = NULL, *g_swRelay = NULL;
+static uint32_t  g_calShownAt = 0;           // the message takes the instructions' place for a while
+static uint32_t  g_relaySentAt = 0;          // the machine's answer is ignored for a moment after a tap
+static bool      g_relayOn = true;           // the 3-way valve relay is fitted (the machine's setting)
+static lv_obj_t *mk_small_switch(lv_obj_t *c, int x, int y, lv_event_cb_t cb);
+static void note_show(const char *title, const char *text);
+static const char *NEEDS_RELAY = "This needs the relay for the 3-way valve. If yours is fitted, switch it on first: "
+                                 "Tuning, ADVANCED, the 3-WAY VALVE / LOAD CELL tile.";
 static bool      g_calWatching = false;
 static uint32_t  g_calTappedAt = 0;
 
@@ -1104,24 +1119,69 @@ static void cal_btn_cb(lv_event_t *e) {
   }
 }
 
+// "3-way valve relay fitted" (Skorch, V1.4.14): sent at once, not with SAVE. The machine keeps predicted
+// weight off without it.
+static void relay_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+  const bool want = lv_obj_has_state(g_swRelay, LV_STATE_CHECKED);
+  if (g_weightBrewOn) {                      // not during a shot: the machine would ignore it
+    if (want) lv_obj_clear_state(g_swRelay, LV_STATE_CHECKED); else lv_obj_add_state(g_swRelay, LV_STATE_CHECKED);
+    note_show("NOT NOW", "Turn the brew switch off first.");
+    return;
+  }
+  g_relaySentAt = lv_tick_get();
+  g_relayOn = want;
+  net_send_command(want ? "valveRelayOn" : "valveRelayOff");
+  if (!want && g_tcfg.predictOn) {
+    g_tcfg.predictOn = false;
+    pw_show_switches();
+    note_show("PREDICTED WEIGHT IS OFF TOO", "It needs the 3-way valve relay to stop the drips at the end of a shot.");
+  }
+}
+
+// Follows the machine (the web page can change it too).
+static void relay_tick(const MachineData &d, bool online) {
+  if (!online || (g_relaySentAt && lv_tick_elaps(g_relaySentAt) < 2000)) return;
+  g_relayOn = d.valveRelay;
+  if (!g_swRelay) return;
+  if (g_relayOn) lv_obj_add_state(g_swRelay, LV_STATE_CHECKED);
+  else           lv_obj_clear_state(g_swRelay, LV_STATE_CHECKED);
+}
+
 static void mk_calib_card(lv_obj_t *page, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
-  lv_obj_t *t = mk_label(c, "SCALE  (load cell)", FONT_S, C_DIM);
+  lv_obj_t *t = mk_label(c, "3-WAY VALVE / LOAD CELL", FONT_XS, C_DIM);
   lv_obj_set_pos(t, 16, 12);
-  lv_obj_t *s = mk_label(c, "1  Empty it: TARE\n2  400 g on it (a mug\n    of water), wait 3 s:\n    CALIBRATE", FONT_XS, C_TEXT);
-  lv_obj_set_pos(s, 16, 40);
+  lv_obj_t *r = mk_label(c, "3-way valve\nrelay fitted", FONT_XS, C_TEXT);
+  lv_obj_set_pos(r, 16, 37);
+  g_swRelay = mk_small_switch(c, 154, 36, relay_cb);
+  if (g_relayOn) lv_obj_add_state(g_swRelay, LV_STATE_CHECKED);
+  g_calInfo = mk_label(c, "To calibrate the load cell: with nothing on it, tap TARE. Put exactly 400 g on it, wait 3 seconds, then tap CALIBRATE.", FONT_XS, C_TEXT);
+  lv_label_set_long_mode(g_calInfo, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_calInfo, 214);
+  lv_obj_set_pos(g_calInfo, 16, 84);
   g_calStatus = mk_label(c, "", FONT_XS, C_DIM);
   lv_label_set_long_mode(g_calStatus, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(g_calStatus, 214);
-  lv_obj_set_pos(g_calStatus, 16, 120);
+  lv_obj_set_pos(g_calStatus, 16, 84);
+  lv_obj_add_flag(g_calStatus, LV_OBJ_FLAG_HIDDEN);
   mk_btn(c, "TARE", 14, 172, 88, 52, C_BLUE, C_WHITE, FONT_S, cal_btn_cb, (void *)(intptr_t)0);
   mk_btn(c, "CALIBRATE", 108, 172, 120, 52, C_GREEN, C_WHITE, FONT_S, cal_btn_cb, (void *)(intptr_t)1);
 }
 
 // Each tick: show how the calibration is going.
 static void calib_tick() {
+  if (g_calStatus) {                               // a message shows for 16 s, then the instructions again
+    static char last[128] = "";
+    const char *now = lv_label_get_text(g_calStatus);
+    if (strcmp(now, last) != 0) { snprintf(last, sizeof(last), "%s", now); g_calShownAt = lv_tick_get(); }
+    const bool showing = now[0] && lv_tick_elaps(g_calShownAt) < 16000;
+    set_shown(g_calStatus, showing);
+    set_shown(g_calInfo, !showing);
+    if (now[0] && !showing && !g_calWatching) set_text(g_calStatus, "");
+  }
   if (!g_calWatching || !g_calStatus) return;
   char m[96];
   const int st = net_calibration_status(m, sizeof(m));
@@ -1148,7 +1208,8 @@ static void calib_tick() {
 // "OPV" tile: opens the pressure sensor / OPV check (a full-screen card, opv_ code below).
 static void opv_open();
 static void opv_open_cb(lv_event_t *e) {
-  if (lv_event_get_code(e) == LV_EVENT_CLICKED) opv_open();
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  if (g_relayOn) opv_open(); else note_show("3-WAY VALVE RELAY", NEEDS_RELAY);
 }
 
 static void mk_opv_card(lv_obj_t *page, int slot) {
@@ -1209,6 +1270,11 @@ static void pw_dirty() {
 static void predict_on_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
   if (!g_tLoaded) { pw_show_switches(); return; }                // nothing to change yet: put it back
+  if (lv_obj_has_state(g_swPredictOn, LV_STATE_CHECKED) && !g_relayOn) {
+    pw_show_switches();
+    note_show("3-WAY VALVE RELAY", NEEDS_RELAY);
+    return;
+  }
   g_tcfg.predictOn = lv_obj_has_state(g_swPredictOn, LV_STATE_CHECKED);
   if (g_tcfg.predictOn && g_pwWarnOv) set_shown(g_pwWarnOv, true);   // SAVE switches learning on the first time
   pw_dirty();
@@ -1257,6 +1323,57 @@ static void mk_bbw_card(lv_obj_t *page, int slot) {
 }
 
 static lv_obj_t *mk_overlay();
+// A short message with OK.
+static lv_obj_t *g_noteOv = NULL, *g_noteTitle, *g_noteText;
+static void note_ok_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) set_shown(g_noteOv, false);
+}
+static void note_build() {
+  g_noteOv = mk_overlay();
+  lv_obj_t *b = mk_card(g_noteOv, 212, 160, 600, 280);
+  g_noteTitle = mk_label(b, "", FONT_M, C_AMBER);
+  lv_obj_set_pos(g_noteTitle, 24, 20);
+  g_noteText = mk_label(b, "", FONT_S, C_TEXT);
+  lv_label_set_long_mode(g_noteText, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_noteText, 552);
+  lv_obj_set_pos(g_noteText, 24, 64);
+  mk_btn(b, "OK", 24, 192, 552, 68, C_GREEN, C_WHITE, FONT_L, note_ok_cb, NULL);
+}
+static void note_show(const char *title, const char *text) {
+  if (!g_noteOv) return;
+  set_text(g_noteTitle, title);
+  set_text(g_noteText, text);
+  set_shown(g_noteOv, true);
+}
+
+// ---- a shot in Maintenance (Skorch, V1.4.14): the water is about 30 C, so the pump waits for an answer ----
+static lv_obj_t *g_maintOv = NULL;
+static uint32_t  g_maintSentAt = 0;
+static void maint_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  const bool go = (intptr_t)lv_event_get_user_data(e) == 1;
+  g_maintSentAt = lv_tick_get();
+  set_shown(g_maintOv, false);
+  net_send_command(go ? "maintenanceContinue" : "maintenanceCancel");
+  if (!go) note_show("SHOT CANCELLED", "Turn the brew switch off, then choose a profile: the PROFILES button.");
+}
+static void maint_build() {
+  g_maintOv = mk_overlay();
+  lv_obj_t *b = mk_card(g_maintOv, 162, 110, 700, 380);
+  lv_obj_t *t = mk_label(b, "MAINTENANCE MODE", FONT_L, C_AMBER);
+  lv_obj_set_pos(t, 28, 22);
+  lv_obj_t *m = mk_label(b, "The water is only about 30" DEG "C, and the pump is waiting.\n\n"
+                            "Making coffee? Cancel, turn the brew switch off, and choose another profile.", FONT_M, C_TEXT);
+  lv_label_set_long_mode(m, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(m, 644);
+  lv_obj_set_pos(m, 28, 78);
+  mk_btn(b, "CANCEL SHOT", 28, 258, 316, 94, C_RED, C_WHITE, FONT_M, maint_cb, (void *)(intptr_t)0);
+  mk_btn(b, "CONTINUE ANYWAY", 356, 258, 316, 94, C_BTN, C_TEXT, FONT_M, maint_cb, (void *)(intptr_t)1);
+}
+static void maint_tick(const MachineData &d, bool online) {
+  if (g_maintOv) set_shown(g_maintOv, online && d.maintAsk && (!g_maintSentAt || lv_tick_elaps(g_maintSentAt) > 2000));
+}
+
 // The warning when predicted weight is switched on (Skorch, 2026-12-20).
 static void pw_warn_build() {
   g_pwWarnOv = mk_overlay();
@@ -1284,14 +1401,14 @@ static void build_tuning_page(lv_obj_t *page) {
   mk_field_tile(page, F_TWEIGHT, 2);
   mk_save_card(page, 3, 0);
   mk_nav_card(page, 4, "PID", "Kp, Ki, Kd\nand PID only mode", "PID", PAGE_PID, C_BLUE, C_WHITE);
-  mk_nav_card(page, 5, "ADVANCED", "Offsets, scale, OPV\nand brew by weight", "ADVANCED", PAGE_ADVANCED, C_BLUE, C_WHITE);
+  mk_nav_card(page, 5, "ADVANCED", "Offsets, valve, scale,\nOPV and new install", "ADVANCED", PAGE_ADVANCED, C_BLUE, C_WHITE);
   mk_wifi_card(page, 6);
   mk_dark_card(page, 7);
   config_refresh_labels();
 }
 
 // ADVANCED:  Temp Offset - Weight Offset - Graph Time     - Machine config (Save)
-//            Scale       - OPV           - Brew by weight - BACK
+//            Valve, scale - OPV          - Brew by weight - NEW INSTALL, BACK
 static void build_advanced_page(lv_obj_t *page) {
   mk_field_tile(page, F_OFFSET, 0);
   mk_field_tile(page, F_WOFFSET, 1);
@@ -1300,7 +1417,7 @@ static void build_advanced_page(lv_obj_t *page) {
   mk_calib_card(page, 4);
   mk_opv_card(page, 5);
   mk_bbw_card(page, 6);
-  mk_back_card(page, 7);
+  mk_back_card(page, 7, true);
   config_refresh_labels();
 }
 
@@ -1624,7 +1741,7 @@ static void update_tuning() {
 }
 
 // ---------------------------------------------------- pressure profiles -----
-//  PROFILES page: the list (Classic first), and on the right the chosen one with
+//  PROFILES page: the list (Maintenance, Classic, then the rest as the machine sorts them), and on the right the chosen one with
 //  a graph of its pressure over time and Use / Edit / Copy / Delete.
 //  EDITOR page (no tab; the Profiles tab stays lit and leads back, dropping
 //  unsaved changes): name, temperature, stop weight, what happens at the weight,
@@ -1818,9 +1935,17 @@ static void add_row(const char *title, const char *sub, bool inUse, bool chosen,
 
 static void rebuild_list() {
   lv_obj_clean(g_listBox);
-  add_row("Classic", "Controls page settings", g_plist.selected[0] == 0, g_listSel[0] == 0, -1);
-  for (int i = 0; i < g_plist.count; i++)
-    add_row(g_plist.names[i], "", strcmp(g_plist.names[i], g_plist.selected) == 0, strcmp(g_plist.names[i], g_listSel) == 0, i);
+  for (int i = 0; i <= g_plist.count; i++) {                 // Maintenance, Classic, then the rest (Skorch, V1.4.14)
+    if (i == g_plist.builtIn) add_row("Classic", "Controls page settings", g_plist.selected[0] == 0, g_listSel[0] == 0, -1);
+    if (i == g_plist.count) break;
+    add_row(g_plist.names[i], i < g_plist.builtIn ? "30" DEG "C, for working on the machine" : "", strcmp(g_plist.names[i], g_plist.selected) == 0, strcmp(g_plist.names[i], g_listSel) == 0, i);
+  }
+}
+
+// Built into the machine (Maintenance): it can be copied, not edited or deleted.
+static bool is_built_in(const char *name) {
+  for (int i = 0; i < g_plist.builtIn; i++) if (strcmp(g_plist.names[i], name) == 0) return true;
+  return false;
 }
 
 static void show_detail() {
@@ -1841,9 +1966,10 @@ static void show_detail() {
     lv_obj_add_flag(g_btnDelete, LV_OBJ_FLAG_HIDDEN);
     return;
   }
-  lv_obj_clear_flag(g_btnEdit, LV_OBJ_FLAG_HIDDEN);
+  const bool fixed = is_built_in(g_listSel);
+  set_shown(g_btnEdit, !fixed);
   lv_obj_clear_flag(g_btnCopy, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_clear_flag(g_btnDelete, LV_OBJ_FLAG_HIDDEN);
+  set_shown(g_btnDelete, !fixed);
   set_text(g_pName, g_listSel);
   if (!g_detailValid) {
     set_text(g_pInfo, "Loading...");
@@ -2221,13 +2347,14 @@ static ProfileStep mk_step(const char *name, float bar, int s, bool ramp, float 
   return st;
 }
 
+// All at 90 C, a good middle ground (Skorch, V1.4.14): about 93 for light roasts, 88 for dark.
 static ProfileData mk_template(int which) {
   ProfileData p;
   p.stepCount = 0;
   switch (which) {
     case 0:   // Blooming
       snprintf(p.name, sizeof(p.name), "Blooming");
-      p.temperatureC = 93; p.stopAtWeightG = 36; p.rampDownAtWeight = true;
+      p.temperatureC = 90; p.stopAtWeightG = 36; p.rampDownAtWeight = true;
       p.steps[p.stepCount++] = mk_step("Pre-infusion", 3, 8, false, 3, 0, false);
       p.steps[p.stepCount++] = mk_step("Bloom", 0, 5, false, 0, 0, true);
       p.steps[p.stepCount++] = mk_step("", 10, 5, true, 0, 0, false);
@@ -2235,19 +2362,19 @@ static ProfileData mk_template(int which) {
       break;
     case 1:   // Lever: a high start, then a slow decline
       snprintf(p.name, sizeof(p.name), "Lever");
-      p.temperatureC = 92; p.stopAtWeightG = 36; p.rampDownAtWeight = false;
+      p.temperatureC = 90; p.stopAtWeightG = 36; p.rampDownAtWeight = false;
       p.steps[p.stepCount++] = mk_step("Pre-infusion", 3, 8, false, 3, 0, false);
       p.steps[p.stepCount++] = mk_step("Peak", 9, 6, true, 0, 0, false);
       p.steps[p.stepCount++] = mk_step("Decline", 6, 25, true, 0, 0, false);
       break;
     case 2:   // Turbo: low pressure, fast and long ratio
       snprintf(p.name, sizeof(p.name), "Turbo");
-      p.temperatureC = 94; p.stopAtWeightG = 45; p.rampDownAtWeight = false;
+      p.temperatureC = 90; p.stopAtWeightG = 45; p.rampDownAtWeight = false;
       p.steps[p.stepCount++] = mk_step("", 6, 30, false, 0, 0, false);
       break;
     default:  // Simple: pre-infusion, then 9 bar
       snprintf(p.name, sizeof(p.name), "Simple");
-      p.temperatureC = 93; p.stopAtWeightG = 36; p.rampDownAtWeight = false;
+      p.temperatureC = 90; p.stopAtWeightG = 36; p.rampDownAtWeight = false;
       p.steps[p.stepCount++] = mk_step("Pre-infusion", 3, 8, false, 0, 0, false);
       p.steps[p.stepCount++] = mk_step("", 9, 30, false, 0, 0, false);
       break;
@@ -2819,6 +2946,9 @@ static void ui_tick(lv_timer_t *t) {
   pw_learn_tick(d, online);
   opv_tick();
   pwc_tick();
+  relay_tick(d, online);
+  maint_tick(d, online);
+  inst_tick();
   photos_tick(online);
 
   // connection indicator and banner (red strip of the machine's active errors while online)
@@ -3796,6 +3926,250 @@ static void opv_tick() {
   }
 }
 
+// ------------------------------------------------- the new install test (card) ----
+// The machine's install_test (machine V2.3.13), the same as its web page install.html: pressure with
+// cold water, the 3-way valve, then the heater. The machine decides everything; this starts and stops
+// it and shows where it is. A full-screen card: the steps and checks on the left, the graph on the right.
+#define INST_LINES (2 + INST_TEMPS_MAX)
+static lv_obj_t *g_instOv = NULL, *g_instName[INST_LINES], *g_instRes[INST_LINES], *g_instNote, *g_instStatus, *g_instChart;
+static lv_obj_t *g_instNow, *g_instGraphTitle, *g_instY[5], *g_instXEnd, *g_instStart, *g_instRelayOv, *g_instPassOv, *g_instPassTitle, *g_instPassWarn;
+static lv_chart_series_t *g_instSer, *g_instSerTarget;
+static bool      g_instPosting = false, g_instEndShown = true, g_instHeat = false;
+static int       g_instSeen = 0;
+static char      g_instOwnNote[140] = "";
+static uint32_t  g_instOwnNoteAt = 0;
+
+static void inst_send(const char *action) { g_instPosting = true; net_inst_post(action); }
+
+static void inst_btn_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  InstState s;
+  const bool have = net_inst_get(s);
+  switch ((intptr_t)lv_event_get_user_data(e)) {
+    case 0:                                                   // START (asks about the relay first, if it is off)
+      if (!have || s.running) break;
+      g_instOwnNote[0] = 0;
+      if (g_relayOn) inst_send("start"); else set_shown(g_instRelayOv, true);
+      break;
+    case 1: inst_send("stop"); break;                          // STOP
+    case 2:                                                   // CLOSE: never leave it running behind a closed card
+      if (have && s.running) net_inst_post("stop");
+      net_inst_watch(false);
+      set_shown(g_instOv, false);
+      break;
+    case 3:                                                   // the relay is fitted: turn it on, then start
+      g_relaySentAt = lv_tick_get();
+      g_relayOn = true;
+      net_send_command("valveRelayOn");
+      // fall through
+    case 4: set_shown(g_instRelayOv, false); inst_send("start"); break;    // not fitted: start without it
+    case 5: set_shown(g_instRelayOv, false); break;
+    case 6:                                                   // SWITCH TO CLASSIC, and off to the Brew page
+      net_select_profile("");
+      set_shown(g_instPassOv, false);
+      net_inst_watch(false);
+      set_shown(g_instOv, false);
+      show_page(PAGE_BREW);
+      break;
+    case 7: set_shown(g_instPassOv, false); break;            // STAY IN MAINTENANCE
+  }
+}
+
+// The graph's scale: pressure 0 to 12 bar, or temperature 20 to 100 C.
+static void inst_graph(bool heat) {
+  g_instHeat = heat;
+  g_instSeen = 0;
+  set_text(g_instGraphTitle, heat ? "TEMPERATURE  " DEG "C" : "PRESSURE  bar");
+  lv_chart_set_range(g_instChart, LV_CHART_AXIS_PRIMARY_Y, heat ? 200 : 0, heat ? 1000 : 120);
+  lv_chart_set_all_value(g_instChart, g_instSer, LV_CHART_POINT_NONE);
+  lv_chart_set_all_value(g_instChart, g_instSerTarget, LV_CHART_POINT_NONE);
+  lv_chart_set_series_color(g_instChart, g_instSer, heat ? C_RED : C_BLUE);
+  for (int i = 0; i < 5; i++) { char b[8]; snprintf(b, sizeof(b), "%d", heat ? 20 + i * 20 : i * 3); set_text(g_instY[i], b); }
+}
+
+static void inst_open() {
+  if (!g_instOv) return;
+  g_instOwnNote[0] = 0;
+  g_instEndShown = true;                         // the end's pop-up: only for a test seen running here
+  inst_graph(false);
+  lv_chart_refresh(g_instChart);
+  set_text(g_instStatus, "Looking for the machine...");
+  net_inst_watch(true);
+  set_shown(g_instOv, true);
+}
+
+static lv_obj_t *inst_wrap(lv_obj_t *c, const char *t, int x, int y, int w, const lv_font_t *f, lv_color_t col) {
+  lv_obj_t *l = mk_label(c, t, f, col);
+  lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(l, w);
+  lv_obj_set_pos(l, x, y);
+  return l;
+}
+
+static void inst_build() {
+  g_instOv = mk_overlay();
+  lv_obj_set_style_bg_color(g_instOv, C_BG, 0);
+  lv_obj_set_style_bg_opa(g_instOv, LV_OPA_COVER, 0);
+
+  lv_obj_t *c = mk_card(g_instOv, 16, 16, 400, 568);
+  lv_obj_t *t = mk_label(c, "NEW INSTALL TEST", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 16, 12);
+  inst_wrap(c, "1  Fill the tank. Portafilter out, tap FLUSH on the Brew page, and run water until it comes out steadily.\n"
+               "2  Brew switch off. Blind basket in, locked firmly.\n"
+               "3  Stay with the machine, and keep this open.\n"
+               "4  Tap START, then turn the brew switch on and leave it on until you're told.", 16, 38, 368, FONT_XS, C_TEXT);
+  g_instStart = mk_btn(c, "START", 16, 166, 180, 56, C_GREEN, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)0);
+  mk_btn(c, "STOP", 204, 166, 180, 56, C_RED, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)1);
+  for (int i = 0; i < INST_LINES; i++) {
+    g_instName[i] = mk_label(c, "", FONT_S, C_TEXT);
+    lv_obj_set_pos(g_instName[i], 16, 236 + i * 27);
+    g_instRes[i] = mk_label(c, "", FONT_S, C_DIM);
+    lv_obj_align(g_instRes[i], LV_ALIGN_TOP_RIGHT, -16, 236 + i * 27);
+  }
+  g_instNote = inst_wrap(c, "", 16, 410, 368, FONT_XS, C_RED);
+
+  lv_obj_t *g = mk_card(g_instOv, 432, 16, 576, 568);
+  g_instGraphTitle = mk_label(g, "", FONT_S, C_DIM);
+  lv_obj_set_pos(g_instGraphTitle, 16, 12);
+  mk_btn(g, "CLOSE", 436, 10, 124, 52, C_BTN, C_TEXT, FONT_M, inst_btn_cb, (void *)(intptr_t)2);
+  g_instStatus = inst_wrap(g, "", 16, 72, 544, FONT_M, C_BLUE);
+  lv_obj_set_style_text_align(g_instStatus, LV_TEXT_ALIGN_CENTER, 0);
+  g_instChart = lv_chart_create(g);
+  lv_obj_set_pos(g_instChart, 48, 134);
+  lv_obj_set_size(g_instChart, 512, 366);
+  lv_chart_set_type(g_instChart, LV_CHART_TYPE_SCATTER);
+  lv_chart_set_point_count(g_instChart, INST_ROWS_MAX);
+  lv_chart_set_div_line_count(g_instChart, 5, 6);
+  lv_obj_set_style_bg_opa(g_instChart, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(g_instChart, 0, 0);
+  lv_obj_set_style_pad_all(g_instChart, 0, 0);
+  lv_obj_set_style_line_color(g_instChart, C_TRACK, LV_PART_MAIN);
+  lv_obj_set_style_size(g_instChart, 0, LV_PART_INDICATOR);             // lines, no dots
+  lv_obj_set_style_line_width(g_instChart, 3, LV_PART_ITEMS);
+  g_instSerTarget = lv_chart_add_series(g_instChart, C_AMBER, LV_CHART_AXIS_PRIMARY_Y);
+  g_instSer       = lv_chart_add_series(g_instChart, C_BLUE, LV_CHART_AXIS_PRIMARY_Y);
+  for (int i = 0; i < 5; i++) {
+    g_instY[i] = mk_label(g, "", FONT_XS, C_DIM);
+    lv_obj_set_pos(g_instY[i], 14, 134 + 366 - i * 366 / 4 - 9);
+  }
+  lv_obj_t *x0 = mk_label(g, "0", FONT_XS, C_DIM);
+  lv_obj_set_pos(x0, 48, 506);
+  g_instXEnd = mk_label(g, "", FONT_XS, C_DIM);
+  lv_obj_align(g_instXEnd, LV_ALIGN_TOP_RIGHT, -16, 506);
+  g_instNow = mk_label(g, "", FONT_S, C_TEXT);
+  lv_obj_set_pos(g_instNow, 16, 534);
+
+  // the relay is switched off in the settings
+  g_instRelayOv = mk_overlay();
+  lv_obj_t *r = mk_card(g_instRelayOv, 162, 70, 700, 460);
+  inst_wrap(r, "3-WAY VALVE CONTROL IS OFF", 24, 20, 652, FONT_M, C_AMBER);
+  inst_wrap(r, "Have you fitted the relay for the 3-way valve? If so, turn it on, so the test can check it and let the pressure out.\n\n"
+               "If not, you can still run the test, but it can't check the valve. You can change this later in Tuning, ADVANCED, 3-WAY VALVE / LOAD CELL.",
+            24, 62, 652, FONT_S, C_TEXT);
+  mk_btn(r, "IT'S FITTED: TURN ON", 24, 206, 652, 74, C_GREEN, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)3);
+  mk_btn(r, "NOT FITTED: CONTINUE", 24, 292, 652, 74, C_BTN, C_TEXT, FONT_M, inst_btn_cb, (void *)(intptr_t)4);
+  mk_btn(r, "CANCEL", 24, 378, 652, 58, C_CARD, C_DIM, FONT_M, inst_btn_cb, (void *)(intptr_t)5);
+
+  // the end
+  g_instPassOv = mk_overlay();
+  lv_obj_t *p = mk_card(g_instPassOv, 142, 70, 740, 460);
+  g_instPassTitle = mk_label(p, "", FONT_M, C_GREEN);
+  lv_obj_set_pos(g_instPassTitle, 24, 20);
+  inst_wrap(p, "Your machine is ready. Switch to Classic and start making coffee? Take the blind basket out first.\n\n"
+               "New machines come with every profile set to 90" DEG "C, a good middle ground. Try about 93" DEG "C for light roasts and 88" DEG "C for dark.",
+            24, 62, 692, FONT_S, C_TEXT);
+  g_instPassWarn = inst_wrap(p, "", 24, 184, 692, FONT_S, C_AMBER);
+  mk_btn(p, "SWITCH TO CLASSIC", 24, 270, 692, 80, C_GREEN, C_WHITE, FONT_L, inst_btn_cb, (void *)(intptr_t)6);
+  mk_btn(p, "STAY IN MAINTENANCE", 24, 364, 692, 70, C_BTN, C_TEXT, FONT_M, inst_btn_cb, (void *)(intptr_t)7);
+}
+
+// One line of the checks: its name, and how it went.
+static void inst_line(int i, const char *name, const char *result, bool now) {
+  const char *r = !strcmp(result, "ok") ? "OK" : !strcmp(result, "warning") ? "CHECK IT" : !strcmp(result, "skipped") ? "SKIPPED"
+                : !strcmp(result, "failed") ? "FAILED" : result[0] ? result : now ? "TESTING..." : "-";
+  set_text(g_instName[i], name);
+  set_text(g_instRes[i], r);
+  set_fg(g_instRes[i], !strcmp(result, "failed") ? C_RED : !strncmp(r, "OK", 2) ? C_GREEN : r[0] == '-' ? C_DIM : C_AMBER);
+}
+
+static void inst_tick() {
+  if (!g_instOv || lv_obj_has_flag(g_instOv, LV_OBJ_FLAG_HIDDEN)) return;
+  if (g_instPosting) {
+    char m[128];
+    const int ps = net_inst_post_status(m, sizeof(m));
+    if (ps == PRED_SENDING) return;
+    g_instPosting = false;
+    if (ps == PRED_FAILED) { snprintf(g_instOwnNote, sizeof(g_instOwnNote), "%s", m); g_instOwnNoteAt = lv_tick_get(); }
+  }
+  static InstState s;
+  if (!net_inst_get(s)) return;
+  const bool climbing = !strcmp(s.phase, "climb") || !strcmp(s.phase, "hold");
+  const bool valve = !strcmp(s.phase, "release") || !strcmp(s.phase, "reopen");
+  const bool heating = !strcmp(s.phase, "heat"), failed = !strcmp(s.phase, "failed");
+  if (s.running) g_instEndShown = false;
+
+  if (g_instOwnNote[0] && lv_tick_elaps(g_instOwnNoteAt) < 6000) set_text(g_instStatus, g_instOwnNote);
+  else set_text(g_instStatus, failed ? "Stopped: see the note on the left" : s.message);
+  set_text(g_instNote, failed ? s.message : s.warning);
+  set_fg(g_instNote, failed ? C_RED : C_AMBER);
+  set_opa(g_instStart, s.running ? LV_OPA_40 : LV_OPA_COVER);
+
+  inst_line(0, "Pressure, 3 to 10 bar", s.pressure, climbing);
+  inst_line(1, "3-way valve", s.valve, valve);
+  for (int i = 0; i < INST_TEMPS_MAX; i++) {
+    if (i >= s.tempCount) { set_text(g_instName[2 + i], ""); set_text(g_instRes[2 + i], ""); continue; }
+    char n[32], r[24] = "";
+    snprintf(n, sizeof(n), "Heater, %.0f" DEG "C", (double)s.temps[i].c);
+    if (s.temps[i].skipped) snprintf(r, sizeof(r), "ALREADY HOTTER");
+    else if (s.temps[i].seconds >= 90) snprintf(r, sizeof(r), "OK, %d min", (s.temps[i].seconds + 30) / 60);
+    else if (s.temps[i].seconds > 0) snprintf(r, sizeof(r), "OK, %d s", s.temps[i].seconds);
+    else if (!strcmp(s.heater, "failed") && i == s.step) snprintf(r, sizeof(r), "failed");
+    inst_line(2 + i, n, r, heating && i == s.step);
+  }
+  char b[96];
+  if (climbing || valve) snprintf(b, sizeof(b), "Brew switch %s    %.1f" DEG "C    %.1f bar    pump %d", s.brewSwitchOn ? "on" : "off", (double)s.temperatureC, (double)s.pressureBar, s.pumpPower);
+  else snprintf(b, sizeof(b), "Brew switch %s    %.1f" DEG "C", s.brewSwitchOn ? "on" : "off", (double)s.temperatureC);
+  set_text(g_instNow, b);
+
+  // the graph
+  if (s.heatGraph != g_instHeat || s.rowCount < g_instSeen) inst_graph(s.heatGraph);
+  int16_t tt[64], vv[64];
+  int last = 0;
+  bool changed = false;
+  for (;;) {
+    const int got = net_inst_rows(g_instSeen, tt, vv, 64);
+    if (got <= 0) break;
+    for (int i = 0; i < got; i++) {
+      if (g_instSeen + i >= INST_ROWS_MAX) break;
+      lv_chart_set_value_by_id2(g_instChart, g_instSer, g_instSeen + i, tt[i], vv[i]);
+      last = tt[i];
+    }
+    g_instSeen += got;
+    changed = true;
+  }
+  if (changed) {
+    const int xMax = g_instHeat ? (last > 285 ? last * 21 / 20 : 300) : (last > 285 ? last * 21 / 20 : 300);   // 5 min, or 30 s, at least
+    lv_chart_set_range(g_instChart, LV_CHART_AXIS_PRIMARY_X, 0, xMax);
+    if (g_instHeat) snprintf(b, sizeof(b), "%d min", (xMax + 30) / 60); else snprintf(b, sizeof(b), "%d s", xMax / 10);
+    set_text(g_instXEnd, b);
+    const float goal = g_instHeat ? (heating && s.step < s.tempCount ? s.temps[s.step].c : 0) : (climbing ? s.stepBar : 0);
+    lv_chart_set_all_value(g_instChart, g_instSerTarget, LV_CHART_POINT_NONE);
+    if (goal > 0) {
+      lv_chart_set_value_by_id2(g_instChart, g_instSerTarget, 0, 0, (lv_coord_t)lroundf(goal * 10));
+      lv_chart_set_value_by_id2(g_instChart, g_instSerTarget, 1, xMax, (lv_coord_t)lroundf(goal * 10));
+    }
+    lv_chart_refresh(g_instChart);
+  }
+
+  if (!strcmp(s.phase, "passed") && !g_instEndShown) {
+    g_instEndShown = true;
+    set_text(g_instPassTitle, s.warning[0] ? "FINISHED, WITH ONE THING TO CHECK" : "ALL TESTS PASSED");
+    set_fg(g_instPassTitle, s.warning[0] ? C_AMBER : C_GREEN);
+    set_text(g_instPassWarn, s.warning);
+    set_shown(g_instPassOv, true);
+  }
+}
+
 // ------------------------------------ calibrating predicted weight (card) ----
 // The machine's calibration (machine V2.3.9, /api/flowtest), the same as its web page
 // calibrate.html: 1 the pump test (a jug on a Bluetooth scale or the load cell), 2 learning
@@ -4004,6 +4378,9 @@ void ui_init() {
   opv_build();
   pwc_build();
   pw_warn_build();
+  inst_build();
+  maint_build();
+  note_build();
   alerts_build();
 
   show_page(0);

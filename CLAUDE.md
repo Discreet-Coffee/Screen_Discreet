@@ -79,6 +79,12 @@ first 5 shots. After a learning shot, once the brew switch is off, the `pd_` pop
 (no scale, `/api/predict`) or reports the scale's weight against the prediction (OK = skip); after the first
 5, I'M HAPPY saves and switches learning off. The Brew page has PROFILES at the top and TARE and FLUSH at the bottom (Pause never worked mid-shot and is gone). Flush mode is a full-screen card (`flush_` code in `screen_discreet_ui.cpp`); error E10 gets a CONTINUE WITH SHOT button in the pop-up.
 
+V1.4.14 (machine V2.3.13): the scale tile is 3-WAY VALVE / LOAD CELL with the relay switch (`relay_cb`, commands
+`valveRelayOn`/`Off`; the OPV check and predicted weight need it on). NEW INSTALL above BACK on ADVANCED opens the
+`inst_` card (`/api/installtest`, `net_inst_` calls); it is read only while open, and the machine stops heating if
+nobody asks for 5 minutes. `maint_`: a shot in Maintenance waits for CANCEL or CONTINUE. `note_show()` is a small
+message with OK. The profile list's first `builtIn` names (Maintenance) cannot be edited or deleted.
+
 ## Open work
 
 Skorch will check the screen against

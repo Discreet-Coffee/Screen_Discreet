@@ -6,7 +6,8 @@
 //   GET  /api/alerts    errors, heads-ups and good news, once a second
 //   POST /api/adjust    {"parameter":"brewTempC","delta":1}
 //   POST /api/command   {"command":"tare"}  (steamOn, steamOff, tare, continueShot, flushOn,
-//                       flushOff, weightOn, weightOff, wifiUseHome, wifiStayOwn)
+//                       flushOff, weightOn, weightOff, wifiUseHome, wifiStayOwn, and from machine
+//                       V2.3.13 valveRelayOn, valveRelayOff, maintenanceContinue, maintenanceCancel)
 //   GET  /api/config    the saved settings
 //   POST /api/config    save only the settings the screen edits (never the Wi-Fi details)
 //   GET  /api/limits    the machine's limits for those settings (read once it is found)
@@ -14,6 +15,7 @@
 //   POST /api/calibrate, GET /api/calibration            load cell calibration
 //   POST /api/wifi      new Wi-Fi details for the machine (MACHINE WI-FI)
 //   GET/POST /api/opvcheck   the pressure sensor / OPV check (Tuning > OPV, machine V2.3.7)
+//   GET/POST /api/installtest   the new install test (Advanced > NEW INSTALL, machine V2.3.13)
 //   POST /api/predict   what the cup weighed after a predicted shot (machine V2.3.0)
 #pragma once
 #include <stdint.h>
@@ -33,6 +35,8 @@ struct MachineData {
   bool     weightStopOff = false; // this shot runs with no weight stop (scale ignored)
   bool     flushMode = false;     // flush mode: the brew switch just runs the pump
   bool     brewOn = false;        // the brew switch is on
+  bool     valveRelay = true;     // the 3-way valve relay is fitted (a setting, machine V2.3.13; older machines: counted as fitted)
+  bool     maintAsk = false;      // a shot in Maintenance: the pump waits for maintenanceContinue or maintenanceCancel
   bool     steaming = false;
   // predicted weight learning (machine V2.3.12, Skorch 2026-12-21): after a logged shot with no
   // scale the machine waits for what was in the cup (net_predict_answer); after one weighed by a
@@ -130,6 +134,7 @@ struct ProfileList {
   uint32_t version = 0;         // increments on every successful read
   char     selected[PROFILE_NAME_MAX + 1] = "";   // "" = Classic
   int      count = 0;
+  int      builtIn = 0;         // the first this many are built into the machine (Maintenance, V2.3.13): not to edit or delete
   char     names[PROFILE_LIST_MAX][PROFILE_NAME_MAX + 1];
 };
 
@@ -235,6 +240,31 @@ bool net_opv_get(OpvState& out);
 int  net_opv_rows(int from, int16_t* tDs, int16_t* bar10, int max);   // copies readings from `from` on
 void net_opv_post(const char* json);                // {"action":...}: start, stop, answer, water
 int  net_opv_post_status(char* message, size_t n);  // PRED_... codes; the machine's reason when it refused
+
+// ---- the new install test (/api/installtest, machine V2.3.13) ----
+// The machine runs it; the screen starts and stops it and shows where it is. Read only while its
+// card is open (net_inst_watch): the machine stops heating if nobody asks for 5 minutes.
+#define INST_ROWS_MAX  400
+#define INST_TEMPS_MAX 6
+struct InstState {
+  bool  valid = false;          // read at least once since net_inst_watch(true)
+  bool  running = false, valveRelay = true, brewSwitchOn = false;
+  char  phase[12] = "";         // idle, armed, climb, hold, release, reopen, switchOff, heat, passed, failed, stopped
+  char  message[200] = "", warning[200] = "";
+  char  pressure[10] = "", valve[10] = "", heater[10] = "";   // "", ok, warning, skipped, failed
+  int   step = 0;
+  float pressureBar = 0, temperatureC = 0, stepBar = 0;       // stepBar: the pressure it is climbing to
+  int   pumpPower = 0;
+  int   tempCount = 0;
+  struct { float c; int seconds; bool skipped; } temps[INST_TEMPS_MAX] = {};
+  bool  heatGraph = false;      // the readings are temperatures (else pressures)
+  int   rowCount = 0;           // readings the screen holds
+};
+void net_inst_watch(bool on);
+bool net_inst_get(InstState& out);
+int  net_inst_rows(int from, int16_t* t, int16_t* v10, int max);   // t: tenths of a second (pressure) or seconds (temperature)
+void net_inst_post(const char* action);              // start, stop, reset
+int  net_inst_post_status(char* message, size_t n);  // PRED_... codes; the machine's reason when it refused
 
 // ---- calibrating predicted weight (/api/flowtest, machine V2.3.9) ----
 // A summary of what the machine's calibration page shows; the fits are worked out on the machine.

@@ -9,6 +9,17 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.4.14 (2026-12-22) - flashed 2026-12-22
+
+**The new install test, the question in Maintenance, and the 3-way valve relay switch.** Needs machine V2.3.13.
+
+- Tuning > ADVANCED: NEW INSTALL (above BACK) opens a full-screen card for the machine's new install test: the steps, START and STOP, each check's result, and the pressure or temperature graph. With the relay switched off, START asks first (IT'S FITTED: TURN ON, NOT FITTED: CONTINUE, CANCEL). A pass offers SWITCH TO CLASSIC. Closing the card stops a running test.
+- The scale tile is now 3-WAY VALVE / LOAD CELL: the "3-way valve relay fitted" switch (sent at once), and the calibration in one sentence. What it is doing takes the instructions' place for 16 s.
+- A shot in Maintenance: MAINTENANCE MODE, CANCEL SHOT or CONTINUE ANYWAY. The pump waits for the answer.
+- TEST OPV and "Use predicted weight" say so when the relay is switched off.
+- Profiles: Maintenance, Classic, then the rest. Maintenance can be copied, not edited or deleted. The templates are all at 90 C.
+- Checked: builds with 0 warnings (1,631,166 bytes, 51%), text widths worked out from the fonts. Flashed; not yet looked at on the screen.
+
 ## V1.4.13 (2026-12-21) - flashed 2026-12-21
 
 **Predicted weight learning.** Needs machine V2.3.12.

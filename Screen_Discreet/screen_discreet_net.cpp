@@ -123,7 +123,9 @@ static bool pollValues() {
   d.weightOn         = doc["weightOn"] | true;
   const char* shotSt = doc["shotState"] | "idle";
   const bool brewOn  = doc["brewSwitchOn"] | false;
-  d.scaleHold        = brewOn && strcmp(shotSt, "hold") == 0;
+  d.maintAsk         = doc["maintenanceAsk"] | false;
+  d.valveRelay       = set["valveRelay"] | true;
+  d.scaleHold        = brewOn && strcmp(shotSt, "hold") == 0 && !d.maintAsk;
   d.scaleWaiting     = doc["scaleWaiting"] | false;
   d.flushMode        = doc["flushMode"] | false;
   d.brewOn           = brewOn;
@@ -357,6 +359,8 @@ static void loadProfileList() {
     if (l.count >= PROFILE_LIST_MAX) break;
     copyText(l.names[l.count++], PROFILE_NAME_MAX + 1, v | "");
   }
+  l.builtIn = doc["builtIn"].as<JsonArray>().size();       // the machine lists them first
+  if (l.builtIn > l.count) l.builtIn = l.count;
   lock();
   l.version = g_profList.version + 1;
   g_profList = l;
@@ -612,6 +616,83 @@ static void processOpv() {
   if (!g_opvWatch || millis() - g_opvLastPoll < OPV_POLL_MS) return;
   g_opvLastPoll = millis();
   pollOpv();
+}
+
+// ------------------------------------------------- the new install test ----
+#define INST_POLL_MS 500
+static volatile bool g_instWatch = false;
+static uint32_t      g_instLastPoll = 0;
+static InstState     g_inst;
+static int16_t       g_instT[INST_ROWS_MAX], g_instV[INST_ROWS_MAX];
+static volatile bool g_instPostReq = false;
+static char          g_instPostAction[12] = "";
+static volatile int  g_instPostState = PRED_IDLE;
+static char          g_instPostMessage[128] = "";
+
+static void pollInst() {
+  int have; bool hadHeat;
+  lock(); have = g_inst.rowCount; hadHeat = g_inst.heatGraph; unlock();
+  String body;
+  if (!httpGet("/api/installtest?from=" + String(have), body)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return;
+  static InstState s;                             // large: kept off the task's stack
+  s = InstState();
+  s.valid        = true;
+  s.running      = doc["running"] | false;
+  s.valveRelay   = doc["valveRelay"] | true;
+  s.brewSwitchOn = doc["brewSwitchOn"] | false;
+  copyText(s.phase, sizeof(s.phase), doc["phase"] | "");
+  copyText(s.message, sizeof(s.message), doc["message"] | "");
+  copyText(s.warning, sizeof(s.warning), doc["warning"] | "");
+  copyText(s.pressure, sizeof(s.pressure), doc["pressure"] | "");
+  copyText(s.valve, sizeof(s.valve), doc["valve"] | "");
+  copyText(s.heater, sizeof(s.heater), doc["heater"] | "");
+  s.step         = doc["step"] | 0;
+  s.pressureBar  = doc["pressureBar"] | 0.0f;
+  s.temperatureC = doc["temperatureC"] | 0.0f;
+  s.pumpPower    = doc["pumpPower"] | 0;
+  s.stepBar      = doc["bars"][s.step] | 0.0f;
+  for (JsonObject o : doc["temps"].as<JsonArray>()) {
+    if (s.tempCount >= INST_TEMPS_MAX) break;
+    auto& t = s.temps[s.tempCount++];
+    t.c = o["c"] | 0.0f; t.seconds = o["seconds"] | 0; t.skipped = o["skipped"] | false;
+  }
+  s.heatGraph = strcmp(doc["graph"] | "", "temperature") == 0;
+  const int machineRows = doc["rowCount"] | 0;
+  lock();
+  if (machineRows < have || s.heatGraph != hadHeat) {
+    s.rowCount = 0;                               // the other graph, or a new run: read it from the start
+  } else {
+    int n = have;
+    for (JsonArray r : doc["rows"].as<JsonArray>()) {
+      if (n >= INST_ROWS_MAX) break;
+      g_instT[n] = (int16_t)lroundf((r[0] | 0.0f) * (s.heatGraph ? 1.0f : 10.0f));
+      g_instV[n] = (int16_t)lroundf((r[1] | 0.0f) * 10.0f);
+      n++;
+    }
+    s.rowCount = n;
+  }
+  g_inst = s;
+  unlock();
+}
+
+static void processInst() {
+  if (g_instPostReq) {
+    g_instPostReq = false;
+    String json = String("{\"action\":\"") + g_instPostAction + "\"}", body;
+    const int code = httpRequest("POST", "/api/installtest", &json, &body);
+    JsonDocument r;
+    const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+    lock();
+    g_instPostState = code == 200 ? PRED_OK : PRED_FAILED;
+    copyText(g_instPostMessage, sizeof(g_instPostMessage), code == 200 ? "" : parsed ? (r["error"] | "the machine did not answer") : "the machine did not answer");
+    unlock();
+    g_instLastPoll = 0;                           // show the answer straight away
+  }
+  if (!g_instWatch || millis() - g_instLastPoll < INST_POLL_MS) return;
+  g_instLastPoll = millis();
+  pollInst();
 }
 
 // ------------------------------------- calibrating predicted weight ----
@@ -958,6 +1039,7 @@ static void netTask(void*) {
     processCalibration();
     processPredict();
     processOpv();
+    processInst();
     processPcal();
 
     if (!g_limitsLoaded && millis() - g_limitsTriedAt > 5000) { g_limitsTriedAt = millis(); loadLimits(); }
@@ -1241,6 +1323,42 @@ int net_predict_status(int* shots, char* message, size_t n) {
 void net_predict_clear() { lock(); g_predState = PRED_IDLE; unlock(); }
 
 // ---- the OPV check ----
+void net_inst_watch(bool on) {
+  if (on && !g_instWatch) { lock(); g_inst = InstState(); unlock(); g_instLastPoll = 0; }
+  g_instWatch = on;
+}
+
+bool net_inst_get(InstState& out) {
+  lock();
+  out = g_inst;
+  unlock();
+  return out.valid;
+}
+
+int net_inst_rows(int from, int16_t* t, int16_t* v10, int max) {
+  lock();
+  int n = 0;
+  for (int i = from; i < g_inst.rowCount && n < max; i++, n++) { t[n] = g_instT[i]; v10[n] = g_instV[i]; }
+  unlock();
+  return n;
+}
+
+void net_inst_post(const char* action) {
+  lock();
+  copyText(g_instPostAction, sizeof(g_instPostAction), action);
+  g_instPostState = PRED_SENDING;
+  g_instPostMessage[0] = 0;
+  unlock();
+  g_instPostReq = true;
+}
+
+int net_inst_post_status(char* message, size_t n) {
+  lock();
+  snprintf(message, n, "%s", g_instPostMessage);
+  unlock();
+  return g_instPostState;
+}
+
 void net_opv_watch(bool on) {
   if (on && !g_opvWatch) { lock(); g_opv = OpvState(); unlock(); g_opvLastPoll = 0; }
   g_opvWatch = on;
