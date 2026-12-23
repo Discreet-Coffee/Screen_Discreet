@@ -19,6 +19,16 @@ professional embedded developer, so explain things in plain English).
   Screen Libs from Waveshare). Never use `../../libraries/discreet_libraries/`.
 - Git: its own repository, https://github.com/Discreet-Coffee/Screen_Discreet
 
+## Tests, and seeing the pages without the touchscreen (2026-12-23)
+
+`bash tests/run_all.sh` in WSL (from Windows: `tools/run_screen_tests_wsl.sh` in the workspace) draws every page and card on
+the PC with the real drawing code, presses the real buttons, and saves pictures in `tests/out/` (dark mode in `out/dark/`).
+Expect `== 4 of 4 passed ==`. **After any change to a page: run it and look at the pictures.** Add a scene to `tests/scenes.cpp`
+for every new page or card. It found, on its first day, that the screen could freeze: LVGL's 128 KB ran out after opening a few
+pages (V1.4.16 and older), and V1.5.0 with the tank cards would have crashed on opening the profile editor. LVGL now has 512 KB
+in PSRAM (`lvgl_settings/lv_conf.h`, BUILDING.md); the test fails when the pages take over 70% of it. It can't test the Wi-Fi code,
+the photo frame, the touch panel, or how fast it draws.
+
 ## Branches and commits (Skorch, 2026-12-21)
 
 - `main` = the last public release (what builders get). `dev` = all work in progress: commit

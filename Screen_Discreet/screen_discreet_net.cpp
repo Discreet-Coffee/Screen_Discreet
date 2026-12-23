@@ -125,6 +125,7 @@ static bool pollValues() {
   const bool brewOn  = doc["brewSwitchOn"] | false;
   d.maintAsk         = doc["maintenanceAsk"] | false;
   d.valveRelay       = set["valveRelay"] | true;
+  d.pidOnly          = set["pidOnly"] | false;
   JsonObject tank    = doc["tank"];                       // machine V2.4.0
   d.tankOn           = tank["on"] | false;
   d.tankLeftL        = tank["leftL"] | 0.0f;

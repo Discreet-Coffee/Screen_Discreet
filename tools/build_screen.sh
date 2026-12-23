@@ -13,6 +13,8 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"; SK=Screen_Discreet
 WS="$(cd "$REPO/../.." && pwd)"; TB="$WS/tools/screen_build"; LOG="$TB/logs/screen_$LABEL.log"
 CLI="/c/Users/$USERNAME/AppData/Local/Programs/Arduino IDE/resources/app/lib/backend/resources/arduino-cli.exe"
 mkdir -p "$TB/logs" "$TB/empty_user"
+# builders get LVGL's settings from this repository, so this PC must build with the same file
+cmp -s "$REPO/lvgl_settings/lv_conf.h" "$WS/libraries/screen_libraries/lv_conf.h" || { echo "STOPPED: libraries/screen_libraries/lv_conf.h is not the same as lvgl_settings/lv_conf.h. Copy it there first."; exit 1; }
 [ -d /v/GIT/Screen_Discreet ] || powershell -NoProfile -Command "subst V: '$(cygpath -w "$WS")'"
 [ -d /u/Arduino15 ] || powershell -NoProfile -Command "subst U: '$(cygpath -w "$LOCALAPPDATA")'"
 ARD=U:/Arduino15                                 # the IDE's board packages, where esp32-XIP 3.1.1 is installed

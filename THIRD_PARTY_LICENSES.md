@@ -5,7 +5,7 @@ libraries, which are other people's work and keep their own licences. Thank you 
 
 | Library | Version | Licence | Copyright |
 | --- | --- | --- | --- |
-| [LVGL](https://lvgl.io) | 8.4.0 | MIT | Copyright (c) 2021 LVGL Kft |
+| [LVGL](https://lvgl.io), and its settings file `lvgl_settings/lv_conf.h` | 8.4.0 | MIT | Copyright (c) 2021 LVGL Kft |
 | Montserrat font, in LVGL | | [SIL Open Font License 1.1](https://openfontlicense.org) | The Montserrat Project Authors |
 | [ArduinoJson](https://arduinojson.org) | 7.4.3 | MIT | Copyright (c) 2014-2026, Benoit Blanchon |
 | GT911 touch driver | | Apache 2.0 | Copyright 2015-2024 Espressif Systems (Shanghai) CO LTD |

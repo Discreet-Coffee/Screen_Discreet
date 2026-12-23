@@ -27,6 +27,13 @@
 
 LV_IMG_DECLARE(logo);
 
+// All the pages and cards together take about 190 KB of LVGL's own memory. As standard it has 128 KB, and when that
+// runs out the screen freezes (found 2026-12-23: opening the profile editor was enough). So LVGL's settings file
+// gives it 512 KB of the board's big memory (PSRAM).
+#if LV_MEM_CUSTOM == 0 && LV_MEM_SIZE < (384U * 1024U)
+#error "LVGL has too little memory for this screen: copy lvgl_settings/lv_conf.h from this repository next to the lvgl folder in your libraries (README.md)"
+#endif
+
 #if ENABLE_IDLE_DIM
 #include "io_extension.h"
 #endif
@@ -322,6 +329,16 @@ static lv_obj_t *mk_btn(lv_obj_t *parent, const char *txt, int x, int y, int w, 
 }
 
 static lv_obj_t *btn_label(lv_obj_t *btn) { return lv_obj_get_child(btn, 0); }
+
+// A button that does nothing at the moment: grey, with its text still readable (faded white text on a pale button is not).
+static void set_greyed(lv_obj_t *b, bool grey, lv_color_t bg, lv_color_t fg) {
+  set_bg(b, grey ? C_BTN : bg);
+  set_fg(btn_label(b), grey ? C_DIM : fg);
+}
+// (not LV_STATE_DISABLED: LVGL then fades it by itself, to a grey that can't be read in dark mode)
+static void set_can_tap(lv_obj_t *b, bool can) {
+  if (can) lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE); else lv_obj_clear_flag(b, LV_OBJ_FLAG_CLICKABLE);
+}
 
 static lv_obj_t *mk_page() {
   lv_obj_t *p = lv_obj_create(lv_scr_act());
@@ -1282,7 +1299,7 @@ static void pw_learn_tick(const MachineData &d, bool online) {
   if (g_pwLearnLocked) snprintf(b, sizeof(b), "Learning\n%d of %d shots", d.learnShots, d.learnNeed);
   else                 snprintf(b, sizeof(b), "Learning\n(log every\nshot)");
   set_text(g_pwAskLbl, b);
-  lv_obj_set_style_opa(g_swPredict, g_pwLearnLocked ? LV_OPA_40 : LV_OPA_COVER, 0);
+  set_opa(g_swPredict, g_pwLearnLocked ? LV_OPA_40 : LV_OPA_COVER);
 }
 
 static void pw_dirty() {
@@ -1633,8 +1650,9 @@ static void build_pid_page(lv_obj_t *page) {
   lv_obj_t *cs = mk_card(page, x, y, 242, 236);
   lv_obj_t *ts = mk_label(cs, "PID ONLY", FONT_S, C_DIM);
   lv_obj_set_pos(ts, 16, 12);
-  lv_obj_t *us = mk_label(cs, "PIDonly setting", FONT_M, C_DIM);
-  lv_obj_align(us, LV_ALIGN_TOP_MID, 0, 80);
+  lv_obj_t *us = mk_label(cs, "Heats the water only.\nThe brew switch works the\npump, as on a standard\nmachine.", FONT_XS, C_TEXT);
+  lv_obj_set_style_text_align(us, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(us, LV_ALIGN_TOP_MID, 0, 56);
   g_sw = lv_switch_create(cs);
   lv_obj_set_size(g_sw, 110, 56);
   lv_obj_align(g_sw, LV_ALIGN_TOP_MID, 0, 150);
@@ -1745,9 +1763,7 @@ static void update_brew(const MachineData &d, bool shotActive) {
   g_weightOn = d.weightOn;
   g_weightBrewOn = d.brewOn;
   set_text(btn_label(g_btnWeightOn), d.weightOn ? "ON" : "OFF");
-  set_bg(g_btnWeightOn, d.weightOn ? C_GREEN : C_BTN);
-  set_fg(btn_label(g_btnWeightOn), d.weightOn ? C_WHITE : C_DIM);
-  set_opa(g_btnWeightOn, d.brewOn ? LV_OPA_40 : LV_OPA_COVER);
+  set_greyed(g_btnWeightOn, d.brewOn || !d.weightOn, C_GREEN, C_WHITE);   // it can't be changed during a shot
 
   if (!d.weightOn) {                                // switched off on the weight card
     set_text(g_lblWeight, "--");
@@ -1820,7 +1836,8 @@ static void update_brew(const MachineData &d, bool shotActive) {
     snprintf(b, sizeof(b), "%d:%02d", d.actime / 60, d.actime % 60);
     set_text(g_lblTimer, b);
     set_fg(g_lblTimer, shotActive ? C_BLUE : C_TEXT);
-    snprintf(b, sizeof(b), "Pump power %d", d.pumppower);
+    if (d.pidOnly) snprintf(b, sizeof(b), "PID only");          // the pump is at full power for the brew switch to work
+    else           snprintf(b, sizeof(b), "Pump power %d", d.pumppower);
     set_text(g_lblPump, b);
 
     if (d.profileName[0] == 0) {                     // Classic: its settings
@@ -2151,7 +2168,7 @@ static void show_detail() {
   lv_label_set_text(btn_label(g_btnUse), inUse ? "IN USE" : "USE THIS");
   lv_obj_set_style_bg_color(g_btnUse, inUse ? C_BTN : C_GREEN, 0);
   lv_obj_set_style_text_color(btn_label(g_btnUse), inUse ? C_DIM : C_WHITE, 0);
-  set_enabled(g_btnUse, !inUse);
+  set_can_tap(g_btnUse, !inUse);
   lv_label_set_text(btn_label(g_btnDelete), "DELETE");
   if (classic) {
     set_text(g_pName, "Classic");
@@ -2508,6 +2525,7 @@ static void kb_cb(lv_event_t *e) {
 
 static void build_keyboard() {
   g_kbOv = mk_overlay();
+  lv_obj_set_style_bg_opa(g_kbOv, LV_OPA_90, 0);          // the title is on the dark part: keep the page behind out of it
   lv_obj_t *l = mk_label(g_kbOv, "PROFILE NAME  (letters, digits, spaces, - _ .)", FONT_S, C_WHITE);
   lv_obj_set_pos(l, 112, 120);
   g_kbText = lv_textarea_create(g_kbOv);
@@ -3067,7 +3085,7 @@ static void alerts_screen_tick(bool online, int link) {
     popup_queue(KEY_NO_WIFI, "SCREEN", "No Wi-Fi", advice, false);
   } else
     popup_queue(KEY_NO_MACHINE, "SCREEN", "Machine not found",
-                "Wi-Fi is fine, but the screen can't reach the coffee machine (" MACHINE_HOST "). "
+                "Wi-Fi is fine, but the screen can't reach the coffee machine\n(" MACHINE_HOST "). "
                 "Check the machine is switched on.", false);
 }
 
@@ -3371,6 +3389,7 @@ static void wf_build() {
 
   // the password keyboard, over the list
   g_wfKbOv = mk_overlay();
+  lv_obj_set_style_bg_opa(g_wfKbOv, LV_OPA_90, 0);        // the title and the hint are on the dark part: keep the list behind out of them
   g_wfKbTitle = mk_label(g_wfKbOv, "", FONT_S, C_WHITE);
   lv_obj_set_pos(g_wfKbTitle, 112, 104);
   g_wfPass = lv_textarea_create(g_wfKbOv);
@@ -3963,14 +3982,21 @@ static void opv_build() {
   g_opvSerTarget = lv_chart_add_series(g_opvChart, C_AMBER, LV_CHART_AXIS_PRIMARY_Y);
   g_opvSerLine   = lv_chart_add_series(g_opvChart, C_TEAL, LV_CHART_AXIS_PRIMARY_Y);
   g_opvSerP      = lv_chart_add_series(g_opvChart, C_BLUE, LV_CHART_AXIS_PRIMARY_Y);
+  const int pad = lv_obj_get_style_pad_left(g_opvChart, LV_PART_MAIN);   // the lines are drawn this far inside the chart
   for (int b = 0; b <= 16; b += 4) {                        // the bar scale on the left
     char s[4];
     snprintf(s, sizeof(s), "%d", b);
     lv_obj_t *l = mk_label(g, s, FONT_XS, C_DIM);
-    lv_obj_set_pos(l, 18, 128 + 372 - b * 372 / 16 - 9);
+    lv_obj_set_pos(l, 18, 128 + 372 - pad - b * (372 - 2 * pad) / 16 - 9);
   }
-  lv_obj_t *xl = mk_label(g, "0 s                       30 s                      60 s", FONT_XS, C_DIM);
-  lv_obj_set_pos(xl, 48, 508);
+  for (int t = 0; t <= 60; t += 20) {                       // the seconds underneath, each under its own line
+    char s[8];
+    snprintf(s, sizeof(s), "%d s", t);
+    lv_obj_t *l = mk_label(g, s, FONT_XS, C_DIM);
+    lv_obj_set_width(l, 60);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(l, 48 + pad + t * (512 - 2 * pad) / 60 - 30, 508);
+  }
   g_opvNow = mk_label(g, "", FONT_S, C_TEXT);
   lv_obj_set_pos(g_opvNow, 16, 534);
   opv_chart_clear();
@@ -4067,14 +4093,12 @@ static void opv_tick() {
   // not sure: WATER is there from the start, greyed until the pump starts climbing after the flush
   set_shown(g_opvWater, !g_opvKnown && !asking && !b[0]);
   if (climbing && !s.known) {
-    lv_obj_clear_state(g_opvWater, LV_STATE_DISABLED);
-    set_bg(g_opvWater, C_BLUE);
-    set_fg(btn_label(g_opvWater), C_WHITE);
+    set_can_tap(g_opvWater, true);
+    set_greyed(g_opvWater, false, C_BLUE, C_WHITE);
     set_text(btn_label(g_opvWater), "WATER");
   } else {
-    lv_obj_add_state(g_opvWater, LV_STATE_DISABLED);
-    set_bg(g_opvWater, C_BTN);
-    set_fg(btn_label(g_opvWater), C_DIM);
+    set_can_tap(g_opvWater, false);
+    set_greyed(g_opvWater, true, C_BLUE, C_WHITE);
     set_text(btn_label(g_opvWater), running ? "WAIT..." : "WATER");
   }
   set_shown(g_opvAsk, asking);
@@ -4314,7 +4338,7 @@ static void inst_tick() {
   set_text(g_instStatus, own ? g_instOwnNote : s.message);
   set_fg(g_instStatus, own || failed ? C_RED : !strcmp(s.phase, "armed") ? C_GREEN : C_BLUE);
   set_text(g_instNote, s.warning);
-  set_opa(g_instStart, s.running ? LV_OPA_40 : LV_OPA_COVER);
+  set_greyed(g_instStart, s.running, C_GREEN, C_WHITE);
 
   inst_line(0, "Pressure, 3 to 10 bar", s.pressure, climbing);
   inst_line(1, "3-way valve", s.valve, valve);
@@ -4492,7 +4516,6 @@ static void pwc_build() {
 
 static void pwc_enable(lv_obj_t *b, bool on) {
   if (on) lv_obj_clear_state(b, LV_STATE_DISABLED); else lv_obj_add_state(b, LV_STATE_DISABLED);
-  lv_obj_set_style_opa(b, on ? LV_OPA_COVER : LV_OPA_40, 0);
 }
 
 static void pwc_tick() {
@@ -4524,11 +4547,13 @@ static void pwc_tick() {
   if (s.measured) snprintf(b, sizeof(b), "%d powers measured. SAVE PUMP TEST uses their averages.", s.measured);
   else            snprintf(b, sizeof(b), "Nothing measured yet.");
   set_text(g_pwcMeasured, b);
-  pwc_enable(g_pwcFlowSave, s.flowOk && !running);
+  set_can_tap(g_pwcFlowSave, s.flowOk && !running);
+  set_greyed(g_pwcFlowSave, !(s.flowOk && !running), C_BLUE, C_WHITE);
   // learning
   const bool locked = s.on && !s.learnDone;                     // the first 5 shots keep it on
   if (s.logOn) lv_obj_add_state(g_pwcLogSw, LV_STATE_CHECKED); else lv_obj_clear_state(g_pwcLogSw, LV_STATE_CHECKED);
   pwc_enable(g_pwcLogSw, !locked);
+  set_opa(g_pwcLogSw, locked ? LV_OPA_40 : LV_OPA_COVER);
   if (s.logging) set_text(g_pwcLogStatus, "Logging this shot...");
   else if (locked) { snprintf(b, sizeof(b), "%d of %d shots", s.learnShots, s.learnNeed); set_text(g_pwcLogStatus, b); }
   else set_text(g_pwcLogStatus, s.logOn ? "Pull a shot" : "");

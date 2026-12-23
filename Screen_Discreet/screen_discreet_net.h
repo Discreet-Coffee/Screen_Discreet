@@ -37,6 +37,7 @@ struct MachineData {
   bool     flushMode = false;     // flush mode: the brew switch just runs the pump
   bool     brewOn = false;        // the brew switch is on
   bool     valveRelay = true;     // the 3-way valve relay is fitted (a setting, machine V2.3.13; older machines: counted as fitted)
+  bool     pidOnly = false;       // PID only: the machine heats, and the brew switch works the pump
   bool     maintAsk = false;      // a shot in Maintenance: the pump waits for maintenanceContinue or maintenanceCancel
   // the water tank (machine V2.4.0; older machines: not watched). Litres left by the machine's count, the tank's
   // size (a setting, 0 = not watched), and a shot that waits because little is left (net_tank_post)
