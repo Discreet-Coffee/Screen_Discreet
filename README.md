@@ -12,8 +12,8 @@ Website: [discreetcoffee.co.uk](https://discreetcoffee.co.uk) · Join the Discor
 ![Brew screen](images/brew.png)
 
 *Near the end of a Classic shot: 8 seconds of pre-infusion at 3 bar, then 9 bar until the weight
-stop at 36 g. The pressure and weight are from a real shot. The machine's web page has the same
-pages.*
+stop at 36 g. The pressure and weight are from a real shot. The pictures are drawn by the screen's own
+code (`tests/`), and the machine's web page has the same pages.*
 
 | Dark mode | Controls | Tuning |
 | --- | --- | --- |
@@ -23,9 +23,9 @@ pages.*
 | --- | --- | --- |
 | ![Advanced](images/advanced.png) | ![Profiles](images/profiles.png) | ![Profile editor](images/editor.png) |
 
-| Editing a step |
-| --- |
-| ![Step panel](images/step.png) |
+| Editing a step | Low water: the shot waits | The OPV test |
+| --- | --- | --- |
+| ![Step panel](images/step.png) | ![The water tank question](images/tank.png) | ![The OPV test](images/opv.png) |
 
 ## The pages
 
@@ -68,7 +68,8 @@ has been off for a minute, and nobody has touched the screen for a minute, it sh
 - The Arduino IDE with Waveshare's **ESP32 XIP board package, version 3.1.1**
   (the board appears as "Waveshare ESP32S3 XIP")
 - The screen libraries. You will need to install them manually:
-  - LVGL 8.4.0, with its settings file `lv_conf.h`
+  - LVGL 8.4.0, with this repository's settings file for it: copy `lvgl_settings/lv_conf.h` into your `libraries`
+    folder, next to the `lvgl` folder. Any other `lv_conf.h` gives the pages too little memory, and it will not build
   - ArduinoJson 7.4.3
   - Screen Libs (the Waveshare display, touch and I2C drivers)
 
