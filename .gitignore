@@ -9,3 +9,6 @@ build/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Pictures the tests make (tests/run_all.sh)
+tests/out/
