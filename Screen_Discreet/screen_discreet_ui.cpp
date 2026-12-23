@@ -410,6 +410,10 @@ static void steam_cb(lv_event_t *e) {
 // switch could get there first, and the machine then started a normal shot.
 #define FLUSH_WAIT_MS 8000
 static void note_show(const char *title, const char *text);
+// the water tank's buttons (tank_cb, with the cards further down)
+enum { TK_CONTINUE, TK_CANCEL, TK_EMPTY, TK_THIRD, TK_HALF, TK_TWO_THIRDS, TK_ASK_REFILLED, TK_NOT_REFILLED, TK_REFILLED, TK_SIZE_OPEN, TK_SIZE_SAVE, TK_SIZE_CLOSE };
+static void tank_cb(lv_event_t *e);
+static lv_obj_t *g_btnTank = NULL;
 static lv_obj_t *g_flushOv = NULL, *g_flushState = NULL, *g_flushTitle = NULL, *g_flushText = NULL;
 static uint32_t  g_flushTapAt = 0;       // the machine's answer is ignored for a moment after a tap
 static bool      g_flushWanted = false, g_flushWaiting = false;
@@ -712,6 +716,9 @@ static void build_brew_page(lv_obj_t *page) {
 
   lv_obj_t *c6 = mk_card(page, 740, 312, 274, 214);
   g_btnProf = mk_btn(c6, "PROFILES", 12, 12, 250, 66, C_BLUE, C_WHITE, FONT_L, open_profiles_cb, NULL);
+  g_btnTank = mk_btn(c6, "TANK\nREFILLED", 141, 12, 121, 66, C_BTN, C_TEXT, FONT_S, tank_cb, (void *)(intptr_t)TK_ASK_REFILLED);
+  lv_obj_set_style_text_align(btn_label(g_btnTank), LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_add_flag(g_btnTank, LV_OBJ_FLAG_HIDDEN);            // until the machine says it watches the tank (tank_tick)
   g_btnBrew = mk_btn(c6, "BREW", 12, 88, 121, 52, C_GREEN, C_WHITE, FONT_M, brew_cb, NULL);
   g_btnSteam = mk_btn(c6, "STEAM", 141, 88, 121, 52, C_BTN, C_TEXT, FONT_M, steam_cb, NULL);
   // PROFILES at the top; TARE and FLUSH where Pause Pump was (removed 2026-12-03)
@@ -1220,7 +1227,8 @@ static void calib_tick() {
   }
 }
 
-// "OPV" tile: opens the pressure sensor / OPV check (a full-screen card, opv_ code below).
+// "OPV" tile: opens the pressure sensor / OPV check (a full-screen card, opv_ code below). Under it, the size of
+// the water tank (Skorch, 2026-12-23).
 static void opv_open();
 static void opv_open_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
@@ -1231,12 +1239,13 @@ static void mk_opv_card(lv_obj_t *page, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
-  lv_obj_t *t = mk_label(c, "PRESSURE / OPV", FONT_S, C_DIM);
+  lv_obj_t *t = mk_label(c, "OPV", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
-  lv_obj_t *u = mk_label(c, "Checks the pressure\nsensor against your\nOPV, or finds your OPV", FONT_XS, C_TEXT);
+  lv_obj_t *u = mk_label(c, "Checks the pressure\nsensor against your OPV", FONT_XS, C_TEXT);
   lv_obj_set_style_text_align(u, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(u, LV_ALIGN_TOP_MID, 0, 52);
-  mk_btn(c, "TEST OPV", 14, 144, 214, 80, C_BLUE, C_WHITE, FONT_M, opv_open_cb, NULL);
+  lv_obj_align(u, LV_ALIGN_TOP_MID, 0, 50);
+  mk_btn(c, "TEST OPV", 14, 104, 214, 54, C_BLUE, C_WHITE, FONT_S, opv_open_cb, NULL);
+  mk_btn(c, "CONFIGURE TANK SIZE", 14, 168, 214, 54, C_BTN, C_TEXT, FONT_S, tank_cb, (void *)(intptr_t)TK_SIZE_OPEN);
 }
 
 // "Predicted weight" tile (Skorch, 2026-12-20; learning 2026-12-21): USE IT (off by default;
@@ -1389,6 +1398,177 @@ static void maint_tick(const MachineData &d, bool online) {
   if (g_maintOv) set_shown(g_maintOv, online && d.maintAsk && (!g_maintSentAt || lv_tick_elaps(g_maintSentAt) > 2000));
 }
 
+// ---- the water tank (Skorch, V1.5.0 with machine V2.4.0) ----
+// No sensor: the machine counts the water since the last TANK REFILLED. With little left a shot waits, and this
+// asks the user to check the tank. The lower half teaches the count what is really left, which is only right if no
+// water was added since. TANK REFILLED asks on a full screen first, so a slip of the finger can't reset the count.
+static lv_obj_t *g_tankOv = NULL, *g_refillOv = NULL, *g_refillNow = NULL;
+static lv_obj_t *g_sizeOv = NULL, *g_sizeNow = NULL, *g_sizeVal = NULL, *g_sizeTune = NULL, *g_sizeMsg = NULL;
+static uint32_t  g_tankSentAt = 0;          // the old question is not shown again for a moment after an answer
+static float     g_sizeL = 0, g_tankSizeNow = 0;
+static bool      g_tankPosting = false, g_tankShared = false;
+static const char *g_tankDone = "";         // what the size card says once the machine has it
+
+static void size_show_value() {
+  char b[16];
+  snprintf(b, sizeof(b), "%.1f l", (double)g_sizeL);
+  set_text(g_sizeVal, b);
+}
+static void size_step_cb(lv_event_t *e) {
+  const lv_event_code_t code = lv_event_get_code(e);
+  if (code != LV_EVENT_SHORT_CLICKED && code != LV_EVENT_LONG_PRESSED_REPEAT) return;
+  g_sizeL = roundf(g_sizeL * 10.0f + (float)(intptr_t)lv_event_get_user_data(e)) / 10.0f;
+  if (g_sizeL < 0) g_sizeL = 0;
+  if (g_sizeL > 20) g_sizeL = 20;
+  size_show_value();
+}
+
+static void tank_send(const char *json, const char *done) {
+  g_tankSentAt = lv_tick_get();
+  g_tankPosting = true;
+  g_tankDone = done;
+  set_shown(g_tankOv, false);
+  set_text(g_sizeMsg, "Sending...");
+  net_tank_post(json);
+}
+
+static void tank_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  const char *thanks = "Thank you: the count is set right.";
+  switch ((int)(intptr_t)lv_event_get_user_data(e)) {
+    case TK_CONTINUE:     tank_send("{\"action\":\"continue\"}", ""); break;
+    case TK_CANCEL:       tank_send("{\"action\":\"cancel\"}", "");
+                          note_show("SHOT CANCELLED", "Turn the brew switch off, fill the tank, then tap TANK REFILLED on the Brew page."); break;
+    case TK_EMPTY:        tank_send("{\"action\":\"left\",\"part\":0}", thanks); break;
+    case TK_THIRD:        tank_send("{\"action\":\"left\",\"part\":0.3333}", thanks); break;
+    case TK_HALF:         tank_send("{\"action\":\"left\",\"part\":0.5}", thanks); break;
+    case TK_TWO_THIRDS:   tank_send("{\"action\":\"left\",\"part\":0.6667}", thanks); break;
+    case TK_ASK_REFILLED: set_shown(g_refillOv, true); break;
+    case TK_NOT_REFILLED: set_shown(g_refillOv, false); break;
+    case TK_REFILLED:     set_shown(g_refillOv, false); tank_send("{\"action\":\"refilled\"}", ""); break;
+    case TK_SIZE_OPEN:
+      g_sizeL = g_tankSizeNow;
+      size_show_value();
+      set_text(g_sizeMsg, "");
+      set_shown(g_sizeOv, true);
+      break;
+    case TK_SIZE_SAVE:
+      g_tankPosting = true;
+      g_tankDone = "Saved.";
+      set_text(g_sizeMsg, "Saving...");
+      net_tank_size(g_sizeL);
+      break;
+    case TK_SIZE_CLOSE:   set_shown(g_sizeOv, false); break;
+  }
+}
+
+static lv_obj_t *mk_wrapped(lv_obj_t *parent, const char *text, int x, int y, int w, const lv_font_t *font, lv_color_t colour) {
+  lv_obj_t *l = mk_label(parent, text, font, colour);
+  lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(l, w);
+  lv_obj_set_pos(l, x, y);
+  return l;
+}
+static void mk_rule(lv_obj_t *parent, int x, int y, int w) {
+  lv_obj_t *r = lv_obj_create(parent);
+  lv_obj_remove_style_all(r);
+  lv_obj_set_pos(r, x, y);
+  lv_obj_set_size(r, w, 1);
+  lv_obj_set_style_bg_color(r, C_BORDER, 0);
+  lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+}
+
+static void tank_build() {
+  // little water left: the pump waits
+  g_tankOv = mk_overlay();
+  lv_obj_t *b = mk_card(g_tankOv, 112, 44, 800, 512);
+  lv_obj_set_pos(mk_label(b, "CHECK THE WATER TANK", FONT_L, C_AMBER), 28, 18);
+  mk_wrapped(b, "By the machine's count the water is low, so the pump is waiting. Please check the tank before the shot.", 28, 66, 744, FONT_M, C_TEXT);
+  mk_wrapped(b, "Filled it and not told the machine? Then the count is wrong: continue, and tap TANK REFILLED afterwards.", 28, 128, 744, FONT_S, C_DIM);
+  mk_btn(b, "CANCEL SHOT", 28, 182, 366, 88, C_RED, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_CANCEL);
+  mk_btn(b, "CONTINUE WITH SHOT", 406, 182, 366, 88, C_GREEN, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_CONTINUE);
+  mk_rule(b, 28, 292, 744);
+  lv_obj_set_pos(mk_label(b, "TUNING", FONT_S, C_DIM), 28, 306);
+  mk_wrapped(b, "Only if you have added NO water since you last tapped TANK REFILLED: how much is really left? "
+                "It learns how fast your tank empties, and starts the shot.", 28, 334, 744, FONT_S, C_TEXT);
+  mk_btn(b, "1/3", 28, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_THIRD);
+  mk_btn(b, "1/2", 280, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_HALF);
+  mk_btn(b, "2/3", 532, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_TWO_THIRDS);
+
+  // TANK REFILLED: full screen, like flush mode
+  g_refillOv = mk_overlay();
+  lv_obj_set_style_bg_color(g_refillOv, C_BG, 0);
+  lv_obj_set_style_bg_opa(g_refillOv, LV_OPA_COVER, 0);
+  lv_obj_align(mk_label(g_refillOv, "TANK REFILLED?", FONT_XL, C_BLUE), LV_ALIGN_TOP_MID, 0, 80);
+  lv_obj_t *t = mk_label(g_refillOv, "Only confirm if you have just filled the tank to its MAX line.\nThe machine counts the water from there.", FONT_M, C_TEXT);
+  lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 164);
+  g_refillNow = mk_label(g_refillOv, "", FONT_S, C_DIM);
+  lv_obj_set_width(g_refillNow, 800);
+  lv_obj_set_style_text_align(g_refillNow, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(g_refillNow, LV_ALIGN_TOP_MID, 0, 252);
+  mk_btn(g_refillOv, "YES, THE TANK IS FULL", 252, 310, 520, 110, C_GREEN, C_WHITE, FONT_L, tank_cb, (void *)(intptr_t)TK_REFILLED);
+  mk_btn(g_refillOv, "CANCEL", 252, 440, 520, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_NOT_REFILLED);
+
+  // its size, and the same tuning at any time
+  g_sizeOv = mk_overlay();
+  b = mk_card(g_sizeOv, 162, 22, 700, 556);
+  lv_obj_set_pos(mk_label(b, "WATER TANK SIZE", FONT_S, C_DIM), 24, 16);
+  g_sizeNow = mk_wrapped(b, "", 24, 44, 652, FONT_S, C_TEXT);
+  mk_btn(b, LV_SYMBOL_MINUS, 24, 78, 140, 72, C_BTN, C_TEXT, FONT_L, size_step_cb, (void *)(intptr_t)-1);
+  g_sizeVal = mk_label(b, "", FONT_XL, C_TEXT);
+  lv_obj_align(g_sizeVal, LV_ALIGN_TOP_MID, 0, 86);
+  mk_btn(b, LV_SYMBOL_PLUS, 536, 78, 140, 72, C_BLUE, C_WHITE, FONT_L, size_step_cb, (void *)(intptr_t)1);
+  mk_wrapped(b, "The standard Gaggia Classic Evo Pro tank holds 2.1 litres. Plumbed in? Set it to 0, and the machine stops watching the water.", 24, 162, 652, FONT_XS, C_DIM);
+  mk_btn(b, "SAVE", 24, 208, 652, 64, C_GREEN, C_WHITE, FONT_L, tank_cb, (void *)(intptr_t)TK_SIZE_SAVE);
+  g_sizeTune = lv_obj_create(b);                                // hidden while there is no tank to watch
+  lv_obj_remove_style_all(g_sizeTune);
+  lv_obj_set_pos(g_sizeTune, 24, 286);
+  lv_obj_set_size(g_sizeTune, 652, 176);
+  lv_obj_clear_flag(g_sizeTune, LV_OBJ_FLAG_SCROLLABLE);
+  mk_rule(g_sizeTune, 0, 0, 652);
+  lv_obj_set_pos(mk_label(g_sizeTune, "TUNING", FONT_S, C_DIM), 0, 12);
+  mk_wrapped(g_sizeTune, "Did it warn too early, or run dry with no warning? If you have added NO water since you last tapped TANK REFILLED, "
+                         "tap how much is really left. It learns how fast your tank empties.", 0, 38, 652, FONT_XS, C_TEXT);
+  mk_btn(g_sizeTune, "EMPTY", 0, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_EMPTY);
+  mk_btn(g_sizeTune, "1/3", 166, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_THIRD);
+  mk_btn(g_sizeTune, "1/2", 332, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_HALF);
+  mk_btn(g_sizeTune, "2/3", 498, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_TWO_THIRDS);
+  g_sizeMsg = mk_wrapped(b, "", 24, 472, 460, FONT_S, C_AMBER);
+  mk_btn(b, "CLOSE", 498, 484, 178, 56, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_SIZE_CLOSE);
+}
+
+static void tank_tick(const MachineData &d, bool online) {
+  if (!g_tankOv) return;
+  g_tankSizeNow = d.tankSizeL;
+  char b[128], m[96];
+  const int st = g_tankPosting ? net_tank_status(m, sizeof(m)) : PRED_IDLE;
+  if (st == PRED_OK || st == PRED_FAILED) {
+    g_tankPosting = false;
+    if (st == PRED_OK) set_text(g_sizeMsg, g_tankDone);
+    else {
+      snprintf(b, sizeof(b), "Not done: %s", m);
+      if (lv_obj_has_flag(g_sizeOv, LV_OBJ_FLAG_HIDDEN)) note_show("WATER TANK", b); else set_text(g_sizeMsg, b);
+    }
+  }
+  if (online && d.tankAsk) {                                    // the question is never behind another tank card
+    set_shown(g_sizeOv, false);
+    set_shown(g_refillOv, false);
+  }
+  set_shown(g_tankOv, online && d.tankAsk && (!g_tankSentAt || lv_tick_elaps(g_tankSentAt) > 2000));
+  if (d.tankOn) snprintf(b, sizeof(b), "About %.1f of %.1f litres left, by the machine's count.", (double)d.tankLeftL, (double)d.tankSizeL);
+  else          snprintf(b, sizeof(b), "%s", d.tankSizeL > 0 ? "Not watched in PID only: the machine does not run the pump." : "Not watched: the size is 0.");
+  set_text(g_refillNow, b);
+  set_text(g_sizeNow, b);
+  set_shown(g_sizeTune, d.tankOn);
+  if (d.tankOn != g_tankShared) {                               // Brew page: PROFILES shares its place with TANK REFILLED
+    g_tankShared = d.tankOn;
+    lv_obj_set_width(g_btnProf, g_tankShared ? 121 : 250);
+    lv_obj_set_style_text_font(btn_label(g_btnProf), g_tankShared ? FONT_S : FONT_L, 0);
+    set_shown(g_btnTank, g_tankShared);
+  }
+}
+
 // The warning when predicted weight is switched on (Skorch, 2026-12-20).
 static void pw_warn_build() {
   g_pwWarnOv = mk_overlay();
@@ -1399,9 +1579,10 @@ static void pw_warn_build() {
       "With no scale, shots stop at a weight worked out from the pump. First it has to learn your machine.\n\n"
       "1  It needs the pressure release valve (version 2 board).\n"
       "2  Learning comes on with it. While learning, predicted weight does not stop the shot: stop it with the brew switch, then weigh what is in the cup and enter it.\n"
-      "3  After 5 shots you can switch learning off, and predicted weight stops your shots. Aim for within 3 g first.\n"
-      "4  Got a Bluetooth scale or the load cell? It weighs each shot for you.\n"
-      "5  Tap SAVE to keep it.", FONT_S, C_TEXT);
+      "3  After 5 shots you can switch learning off, and predicted weight stops your shots. Up to about 5 g either way is normal.\n"
+      "4  Check it with scales every few weeks. If it is way off, switch learning on and weigh your shots until it is back in line.\n"
+      "5  Got a Bluetooth scale or the load cell? It weighs each shot for you.\n"
+      "6  Tap SAVE to keep it.", FONT_S, C_TEXT);
   lv_label_set_long_mode(m, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(m, 752);
   lv_obj_set_pos(m, 24, 62);
@@ -2963,6 +3144,7 @@ static void ui_tick(lv_timer_t *t) {
   pwc_tick();
   relay_tick(d, online);
   maint_tick(d, online);
+  tank_tick(d, online);
   inst_tick();
   photos_tick(online);
 
@@ -3515,13 +3697,13 @@ static void predict_tick(const MachineData &d, bool online) {
   const bool asking = d.predictAsk, reporting = d.reportPending && !asking;
   const bool show = online && (asking || reporting) && !d.brewOn && lv_tick_elaps(g_pdClosedAt) > 1500;
   if (!show) { set_shown(g_pdOv, false); g_pdKey = -1; return; }
-  char b[200];
+  char b[280];
   if (d.learning) {
     int n = 0;
     if (d.predictOnNow && !d.learnDone) n = snprintf(b, sizeof(b), "Learning: %d of %d shots. ", d.learnShots, d.learnNeed);
     else                                n = snprintf(b, sizeof(b), "Learning is on. ");
-    snprintf(b + n, sizeof(b) - n, "Pull at least %d shots before relying on predicted weight, and keep learning until it is within 3 g. "
-             "New beans or a new grind can move it: learn again now and then.", d.learnNeed);
+    snprintf(b + n, sizeof(b) - n, "Pull at least %d shots before relying on predicted weight. Up to about 5 g either way is normal. "
+             "Check it with scales every few weeks: if it is way off, keep weighing your shots until it is back in line.", d.learnNeed);
   } else b[0] = 0;
   set_text(g_pdNote, b);
   set_shown(g_pdDone, d.learning && d.learnDone);
@@ -4398,6 +4580,7 @@ void ui_init() {
   pw_warn_build();
   inst_build();
   maint_build();
+  tank_build();
   note_build();
   alerts_build();
 

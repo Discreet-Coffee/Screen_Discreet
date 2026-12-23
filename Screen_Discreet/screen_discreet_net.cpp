@@ -125,7 +125,12 @@ static bool pollValues() {
   const bool brewOn  = doc["brewSwitchOn"] | false;
   d.maintAsk         = doc["maintenanceAsk"] | false;
   d.valveRelay       = set["valveRelay"] | true;
-  d.scaleHold        = brewOn && strcmp(shotSt, "hold") == 0 && !d.maintAsk;
+  JsonObject tank    = doc["tank"];                       // machine V2.4.0
+  d.tankOn           = tank["on"] | false;
+  d.tankLeftL        = tank["leftL"] | 0.0f;
+  d.tankAsk          = tank["ask"] | false;
+  d.tankSizeL        = set["tankLitres"] | 0.0f;
+  d.scaleHold        = brewOn && strcmp(shotSt, "hold") == 0 && !d.maintAsk && !d.tankAsk;
   d.scaleWaiting     = doc["scaleWaiting"] | false;
   d.flushMode        = doc["flushMode"] | false;
   d.brewOn           = brewOn;
@@ -535,6 +540,40 @@ static void processPredict() {
   }
   unlock();
   pollValues();                                  // the question goes away straight away
+}
+
+// --------------------------------------------------------- the water tank ----
+static volatile bool g_tankReq = false;
+static bool          g_tankIsSize = false;       // the size is a setting: /api/config
+static char          g_tankJson[64] = "";
+static volatile int  g_tankState = PRED_IDLE;
+static char          g_tankMessage[96] = "";
+
+static void tankQueue(const char* json, bool isSize) {
+  lock();
+  copyText(g_tankJson, sizeof(g_tankJson), json);
+  g_tankIsSize = isSize;
+  g_tankState = PRED_SENDING;
+  g_tankMessage[0] = 0;
+  unlock();
+  g_tankReq = true;
+}
+
+static void processTank() {
+  if (!g_tankReq) return;
+  g_tankReq = false;
+  lock();
+  String json = g_tankJson, body;
+  const bool isSize = g_tankIsSize;
+  unlock();
+  const int code = httpRequest("POST", isSize ? "/api/config" : "/api/tank", &json, &body);
+  JsonDocument r;
+  const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+  lock();
+  g_tankState = code == 200 ? PRED_OK : PRED_FAILED;
+  copyText(g_tankMessage, sizeof(g_tankMessage), code == 200 ? "" : parsed ? (r["error"] | "the machine did not answer") : "the machine did not answer");
+  unlock();
+  pollValues();                                  // the question goes away, and the new level shows, straight away
 }
 
 // ------------------------------------------------- the OPV check ----
@@ -1038,6 +1077,7 @@ static void netTask(void*) {
     processProfiles();
     processCalibration();
     processPredict();
+    processTank();
     processOpv();
     processInst();
     processPcal();
@@ -1397,6 +1437,20 @@ int net_opv_post_status(char* message, size_t n) {
 }
 
 // ---- calibrating predicted weight ----
+void net_tank_post(const char* json) { tankQueue(json, false); }
+void net_tank_size(float litres) {
+  char json[40];
+  snprintf(json, sizeof(json), "{\"tankLitres\":%.1f}", (double)litres);
+  tankQueue(json, true);
+}
+int net_tank_status(char* message, size_t n) {
+  lock();
+  const int s = g_tankState;
+  if (message && n) copyText(message, n, g_tankMessage);
+  unlock();
+  return s;
+}
+
 void net_pcal_watch(bool on) {
   if (on && !g_pcalWatch) { lock(); g_pcal = CalState(); unlock(); g_pcalLastPoll = 0; }
   g_pcalWatch = on;

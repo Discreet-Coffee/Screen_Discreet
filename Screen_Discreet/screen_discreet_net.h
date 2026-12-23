@@ -17,6 +17,7 @@
 //   GET/POST /api/opvcheck   the pressure sensor / OPV check (Tuning > OPV, machine V2.3.7)
 //   GET/POST /api/installtest   the new install test (Advanced > NEW INSTALL, machine V2.3.13)
 //   POST /api/predict   what the cup weighed after a predicted shot (machine V2.3.0)
+//   POST /api/tank      the water tank: refilled, how much is really left, continue or cancel a waiting shot (machine V2.4.0)
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -37,6 +38,10 @@ struct MachineData {
   bool     brewOn = false;        // the brew switch is on
   bool     valveRelay = true;     // the 3-way valve relay is fitted (a setting, machine V2.3.13; older machines: counted as fitted)
   bool     maintAsk = false;      // a shot in Maintenance: the pump waits for maintenanceContinue or maintenanceCancel
+  // the water tank (machine V2.4.0; older machines: not watched). Litres left by the machine's count, the tank's
+  // size (a setting, 0 = not watched), and a shot that waits because little is left (net_tank_post)
+  bool     tankOn = false, tankAsk = false;
+  float    tankLeftL = 0, tankSizeL = 0;
   bool     steaming = false;
   // predicted weight learning (machine V2.3.12, Skorch 2026-12-21): after a logged shot with no
   // scale the machine waits for what was in the cup (net_predict_answer); after one weighed by a
@@ -195,6 +200,13 @@ void net_info(char* buf, size_t n);                 // two lines: versions, IPs 
 enum { CAL_IDLE = 0, CAL_RUNNING = 1, CAL_DONE = 2, CAL_FAILED = 3 };
 void net_start_calibration(float knownWeightG);
 int  net_calibration_status(char* message, size_t n);   // CAL_..., and the machine's message
+
+// ---- the water tank (machine V2.4.0) ----
+// {"action":"refilled"}, {"action":"left","part":0.5}, {"action":"continue"} or {"action":"cancel"} go to /api/tank;
+// its size is saved with the machine's settings.
+void net_tank_post(const char* json);
+void net_tank_size(float litres);
+int  net_tank_status(char* message, size_t n);          // PRED_... codes, for the last of either
 
 // ---- limits (/api/limits) ----
 // The machine's own limits, so the screen never offers a value it would refuse.

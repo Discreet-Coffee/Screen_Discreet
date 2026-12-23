@@ -9,16 +9,17 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
-## V1.5.0 (2026-12-22) - public release
+## V1.5.0 (2026-12-23) - public release
 
 **Everything since the last public release, V1.3.3 (10 December).** For machine V2.4.0: update both together. The detail is in the entries below.
 
 - **New:** the new install test (Tuning, ADVANCED, NEW INSTALL), the pressure and OPV test, predicted weight with its learning and calibration, the "3-way valve relay fitted" switch, the question before a shot in Maintenance, a switch on the weight card that turns all weighing off, and a photo frame for when the machine is off.
-- **Changed:** Defaults is now Tuning, with PID and ADVANCED pages of their own. Maintenance is listed first in Profiles.
+- **New: the water tank** (Skorch, 2026-12-23). PROFILES on the Brew page shares its place with TANK REFILLED, which asks on a full screen first. When the machine counts little water left, a shot waits and a card asks for the tank to be checked: CONTINUE WITH SHOT, CANCEL SHOT, and below them 1/3, 1/2 and 2/3 to teach the count what is really left. ADVANCED: the PRESSURE / OPV tile is now OPV, with a smaller TEST OPV and CONFIGURE TANK SIZE under it.
+- **Changed:** Defaults is now Tuning, with PID and ADVANCED pages of their own. Maintenance is listed first in Profiles. Predicted weight's texts say that up to about 5 g either way is normal, and to check it with scales every few weeks.
 - **Fixed:** button taps made while the machine is off are not sent later, machine errors come in front of other cards, the graph holds still after a shot, and FLUSH waits for the machine before it says to switch on.
 - **Upgrading:** a 3-way valve relay fitted? Switch "3-way valve relay fitted" on (Tuning, ADVANCED), or shots no longer let the pressure go.
-- The code is V1.4.16 with the new version number. The build no longer leaves folder names from the PC inside the firmware file (tools/build_screen.sh).
-- **Not checked on the screen yet:** the flush card (V1.4.16) and the last part of the new install test.
+- Otherwise the code is V1.4.16 with the new version number. The build no longer leaves folder names from the PC inside the firmware file (tools/build_screen.sh).
+- **Not checked on the screen yet:** the water tank's cards, the flush card (V1.4.16) and the last part of the new install test.
 
 ## V1.4.16 (2026-12-22) - flashed 2026-12-22
 

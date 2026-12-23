@@ -32,7 +32,8 @@ pages.*
 - **Brew:**
   - temperature, pressure, weight and the shot graph;
   - the shot timer and pump power;
-  - **Profiles** (greyed out while steaming), **Brew**, **Steam**, **Tare** and **Flush** buttons. Flush fills the screen with "Flush mode on": the brew switch then just runs the pump, with no scale, profile or shot checks, until you tap Stop flush mode.
+  - **Profiles** (greyed out while steaming), **Brew**, **Steam**, **Tare**, **Flush** and **Tank refilled** buttons. Flush fills the screen with "Flush mode on": the brew switch then just runs the pump, with no scale, profile or shot checks, until you tap Stop flush mode.
+  - **Low water:** there is no sensor, the machine counts the water it uses. When little is left, a shot waits and a card asks you to check the tank: continue, cancel, or tell it what is really left, so it learns. Tap **Tank refilled** each time you fill it.
   - The weight card shows DISABLED with no scale, ZEROING SCALE... while the scale is checked before the pump starts, and NO WEIGHT STOP when a shot runs without it. If the scale will not zero, error E10 pops up with a Continue with shot button.
 
   The blue "Profile" line shows the profile in use (tap it to change it). During a profile shot, the card shows which step is running.
@@ -42,7 +43,7 @@ pages.*
 - **Tuning:**
   - the saved brew temperature, steam temperature and brew weight, dark mode and Wi-Fi;
   - **PID:** the heater's Kp, Ki and Kd, and PID only mode;
-  - **Advanced:** the offsets and graph time, the 3-way valve relay switch, load cell calibration (tare it empty, put exactly 400 g on, wait, then calibrate), the pressure and OPV test, predicted weight, and NEW INSTALL, the test for a newly built machine.
+  - **Advanced:** the offsets and graph time, the 3-way valve relay switch, load cell calibration (tare it empty, put exactly 400 g on, wait, then calibrate), the OPV test, the size of the water tank, predicted weight, and NEW INSTALL, the test for a newly built machine.
 
   The grey line at the bottom shows the addresses, the Wi-Fi signal, and the screen and machine versions.
 - **Profiles:** pressure profiles kept on the machine's SD card. **Classic** is the standard pre-infusion, bloom and extraction shot. **Maintenance** (30 °C) is for working on the machine: a new machine starts in it, and a shot in it asks first.
