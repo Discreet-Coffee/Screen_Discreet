@@ -219,7 +219,7 @@ struct MachineLimits {
   Range tempOffset{0, 15}, weightOffset{0, 10};
   Range brewTemp{0, 100}, steamTemp{120, 150}, brewWeight{0, 100};
   Range brewTempAdjust{10, 96};         // the +/- buttons
-  Range extraction{3, 13}, preinfusion{0, 20}, preinfPressure{1, 9}, bloom{0, 20};
+  Range extraction{3, 12}, preinfusion{0, 20}, preinfPressure{1, 9}, bloom{0, 20};
   float profileMaxWeightG = 100;        // stop weight and "until weight"
 };
 bool net_get_limits(MachineLimits& out, uint32_t lastVersion);   // true (and filled) if newer
@@ -238,6 +238,7 @@ void net_predict_clear();
 struct OpvState {
   bool     valid = false;       // read at least once since net_opv_watch(true)
   bool     armed = false, known = true, predicted = false, brewSwitchOn = false;
+  bool     forgotten = false;   // START, and no brew switch within 10 s: the machine reset the test (message says so)
   char     phase[8] = "";       // idle, flush, dump, settle, climb, hold, done
   char     result[12] = "";     // "", target, notReached, noDrop, stopped, water
   char     message[120] = "";
@@ -283,6 +284,7 @@ int  net_inst_post_status(char* message, size_t n);  // PRED_... codes; the mach
 struct CalState {
   bool  valid = false;          // read at least once since net_pcal_watch(true)
   bool  armed = false, scale = false, brewSwitchOn = false;
+  bool  forgotten = false;      // START, and no brew switch within 10 s: the machine reset the test (message says so)
   char  phase[8] = "";          // idle, settle, zero, pump, drain, done
   char  message[96] = "";
   float liveG = 0;

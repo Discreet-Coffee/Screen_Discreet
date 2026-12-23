@@ -383,10 +383,11 @@ static void restore_tare_label(lv_timer_t *t) {
   lv_label_set_text(btn_label(g_btnTare), "TARE");
 }
 
+static bool g_brewingNow = false;        // the brew switch is on (ui_tick)
 static void tare_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-  net_send_command("tare");
-  lv_label_set_text(btn_label(g_btnTare), "TARED");
+  if (!g_brewingNow) net_send_command("tare");                 // the machine ignores it during a shot: it would look like a knocked cup
+  lv_label_set_text(btn_label(g_btnTare), g_brewingNow ? "NOT NOW" : "TARED");
   lv_timer_t *t = lv_timer_create(restore_tare_label, 900, NULL);
   lv_timer_set_repeat_count(t, 1);
 }
@@ -730,7 +731,7 @@ static void build_brew_page(lv_obj_t *page) {
 static AdjSpec g_adj[N_CTL][2];
 // dial ranges; replaced by the machine's limits (apply_limits) once they are read
 static float g_ctlMin[N_CTL] = {10, 3, 0, 1, 0, 0};
-static float g_ctlMax[N_CTL] = {96, 13, 20, 9, 20, 100};
+static float g_ctlMax[N_CTL] = {96, 12, 20, 9, 20, 100};
 
 static void build_controls_page(lv_obj_t *page) {
   struct Tile { const char *title; const char *var; };
@@ -1557,7 +1558,7 @@ static void tank_tick(const MachineData &d, bool online) {
   }
   set_shown(g_tankOv, online && d.tankAsk && (!g_tankSentAt || lv_tick_elaps(g_tankSentAt) > 2000));
   if (d.tankOn) snprintf(b, sizeof(b), "About %.1f of %.1f litres left, by the machine's count.", (double)d.tankLeftL, (double)d.tankSizeL);
-  else          snprintf(b, sizeof(b), "%s", d.tankSizeL > 0 ? "Not watched in PID only: the machine does not run the pump." : "Not watched: the size is 0.");
+  else          snprintf(b, sizeof(b), "%s", d.tankSizeL > 0 ? "Not watched in PID only." : "Not watched: the size is 0.");
   set_text(g_refillNow, b);
   set_text(g_sizeNow, b);
   set_shown(g_sizeTune, d.tankOn);
@@ -3137,6 +3138,7 @@ static void ui_tick(lv_timer_t *t) {
   profiles_tick();
   calib_tick();
   apply_limits();
+  g_brewingNow = online && d.brewOn;
   flush_tick(d, online);
   predict_tick(d, online);
   pw_learn_tick(d, online);
@@ -3769,7 +3771,7 @@ static void opv_show_mode() {
   set_shown(g_opvRow, g_opvKnown);
   set_shown(g_opvStepOpv, g_opvKnown);
   set_shown(g_opvHint, !g_opvKnown);
-  set_text(g_opvStepStart, g_opvKnown ? "4  Tap START, then turn the brew switch on." : "3  Tap START, then turn the brew switch on.");
+  set_text(g_opvStepStart, g_opvKnown ? "4  Tap START, then the brew switch within 10 s." : "3  Tap START, then the brew switch within 10 s.");
   set_text(g_opvStepEnd, g_opvKnown ? "5  It stops 1 bar past your OPV, beeps twice\n    and asks if water came out."
                                     : "4  Tap WATER the moment water drips from the\n    OPV's pipe. It lights up after the flush.");
   char b[24];
@@ -4051,8 +4053,8 @@ static void opv_tick() {
   }
   const bool running = !strcmp(s.phase, "flush") || !strcmp(s.phase, "dump") || !strcmp(s.phase, "settle") || !strcmp(s.phase, "climb");
   if (g_opvNote[0] && lv_tick_elaps(g_opvNoteAt) < 4000) set_text(g_opvStatus, g_opvNote);
-  else if (s.armed) set_text(g_opvStatus, "Now turn the brew switch on, and leave it on");
-  else set_text(g_opvStatus, s.message[0] && strcmp(s.phase, "idle") ? s.message : "");
+  else if (s.armed) set_text(g_opvStatus, "Now turn the brew switch on within 10 seconds, and leave it on");
+  else set_text(g_opvStatus, s.message[0] && (strcmp(s.phase, "idle") || s.forgotten) ? s.message : "");
   char b[300];
   snprintf(b, sizeof(b), running ? "Brew switch %s    %.1f bar" : "Brew switch %s", s.brewSwitchOn ? "on" : "off", (double)s.pressureBar);
   set_text(g_opvNow, b);
@@ -4217,7 +4219,7 @@ static void inst_build() {
   lv_obj_set_pos(t, 16, 12);
   inst_wrap(c, "1  Fill the tank\n"
                "2  Blind basket in, locked firmly\n"
-               "3  Tap START, then turn the brew switch on", 16, 40, 368, FONT_XS, C_TEXT);
+               "3  Tap START, then the brew switch within 10 s", 16, 40, 368, FONT_XS, C_TEXT);
   g_instStart = mk_btn(c, "START", 16, 112, 180, 60, C_GREEN, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)0);
   mk_btn(c, "STOP", 204, 112, 180, 60, C_RED, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)1);
   g_instStatus = inst_wrap(c, "", 16, 186, 368, FONT_S, C_BLUE);       // right under START (Skorch, V1.4.15)
@@ -4392,7 +4394,7 @@ static void pwc_btn_cb(lv_event_t *e) {
     case 0:                                                        // START
       if (have && s.brewSwitchOn) { pwc_note("Turn the brew switch off first"); break; }
       pwc_send("{\"action\":\"arm\"}");
-      pwc_note("Ready: portafilter out, jug on the scale, then brew switch on");
+      pwc_note("Ready: portafilter out, jug on the scale, then brew switch on within 10 seconds");
       break;
     case 1: pwc_send("{\"action\":\"stop\"}"); pwc_note("Stopped"); break;                                        // STOP
     case 2: pwc_send("{\"action\":\"saveFlow\"}"); pwc_note("Saved: the pump test is now the flow table"); break;  // SAVE PUMP TEST
@@ -4461,7 +4463,7 @@ static void pwc_build() {
   lv_obj_set_pos(t, 16, 12);
   pwc_text(c, "Needs a Bluetooth scale or the load cell.", 44, FONT_XS, C_AMBER);
   pwc_text(c, "1  Portafilter out. An empty 1 litre jug on the scale,\n    under the group.\n"
-              "2  Tap START, then turn the brew switch on and\n    leave it on (about 4 minutes).\n"
+              "2  Tap START, then the brew switch within 10 seconds.\n    Leave it on (about 4 minutes).\n"
               "3  When it says All done, brew switch off, empty\n    the jug. Twice is better.", 72, FONT_XS, C_TEXT);
   mk_btn(c, "START", 16, 222, 220, 60, C_GREEN, C_WHITE, FONT_M, pwc_btn_cb, (void *)(intptr_t)0);
   mk_btn(c, "STOP", 248, 222, 220, 60, C_RED, C_WHITE, FONT_M, pwc_btn_cb, (void *)(intptr_t)1);
@@ -4514,7 +4516,8 @@ static void pwc_tick() {
   // the pump test
   const bool running = !strcmp(s.phase, "settle") || !strcmp(s.phase, "zero") || !strcmp(s.phase, "pump") || !strcmp(s.phase, "drain");
   if (g_pwcNote[0] && lv_tick_elaps(g_pwcNoteAt) < 5000) set_text(g_pwcFlowStatus, g_pwcNote);
-  else if (s.armed && !s.brewSwitchOn) set_text(g_pwcFlowStatus, "Now turn the brew switch on, and leave it on");
+  else if (s.armed && !s.brewSwitchOn) set_text(g_pwcFlowStatus, "Now turn the brew switch on within 10 seconds, and leave it on");
+  else if (s.forgotten && !s.armed) set_text(g_pwcFlowStatus, s.message);
   else if (!strcmp(s.phase, "pump") || !strcmp(s.phase, "drain")) { snprintf(b, sizeof(b), "%s: %.1f g", s.message, (double)s.liveG); set_text(g_pwcFlowStatus, b); }
   else if (!s.scale && !running) set_text(g_pwcFlowStatus, "No scale answering: connect the Bluetooth scale, or check the load cell");
   else set_text(g_pwcFlowStatus, strcmp(s.phase, "idle") || s.armed ? s.message : "");
@@ -4536,7 +4539,7 @@ static void pwc_tick() {
   if (s.withCup) snprintf(b, sizeof(b), "With the numbers in use, these shots are off by\nabout %.1f g.", (double)s.rmsNowG);
   else b[0] = 0;
   set_text(g_pwcFit, b);
-  set_fg(g_pwcFit, s.withCup && s.rmsNowG <= 3.0f ? C_GREEN : C_TEXT);
+  set_fg(g_pwcFit, s.withCup && s.rmsNowG <= 5.0f ? C_GREEN : C_TEXT);
   snprintf(b, sizeof(b), "Predicted weight %s, learning %s (Tuning > ADVANCED).\nNumbers: %s. Held back %.1f g + %.2f g/s above 7 bar.",
            s.on ? "on" : "off", s.logOn ? "on" : "off", s.builtIn ? "built in" : "your own", (double)s.retainG, (double)s.highLossGPerS);
   set_text(g_pwcInUse, b);

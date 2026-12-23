@@ -603,6 +603,7 @@ static void pollOpv() {
   OpvState s;
   s.valid        = true;
   s.armed        = doc["armed"] | false;
+  s.forgotten    = doc["forgotten"] | false;
   s.known        = doc["known"] | true;
   s.predicted    = doc["predicted"] | false;
   s.brewSwitchOn = doc["brewSwitchOn"] | false;
@@ -753,6 +754,7 @@ static void pollPcal() {
   s.valid = true;
   JsonObject fl = doc["flow"];
   s.armed = fl["armed"] | false;
+  s.forgotten = fl["forgotten"] | false;
   s.scale = fl["scale"] | false;
   s.liveG = fl["liveG"] | 0.0f;
   copyText(s.phase, sizeof(s.phase), fl["phase"] | "");
