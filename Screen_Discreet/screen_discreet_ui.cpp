@@ -1507,8 +1507,8 @@ static void tank_build() {
   mk_btn(b, "CONTINUE WITH SHOT", 406, 182, 366, 88, C_GREEN, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_CONTINUE);
   mk_rule(b, 28, 292, 744);
   lv_obj_set_pos(mk_label(b, "TUNING", FONT_S, C_DIM), 28, 306);
-  mk_wrapped(b, "Only if you have added NO water since you last tapped TANK REFILLED: how much is really left? "
-                "It learns how fast your tank empties, and starts the shot.", 28, 334, 744, FONT_S, C_TEXT);
+  mk_wrapped(b, "A third or more still left, and NO water added since you last tapped TANK REFILLED? Tap how much: it learns "
+                "how fast your tank empties, and starts the shot. Less than a third left? Then the count is right: just continue.", 28, 332, 744, FONT_S, C_TEXT);
   mk_btn(b, "1/3", 28, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_THIRD);
   mk_btn(b, "1/2", 280, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_HALF);
   mk_btn(b, "2/3", 532, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_TWO_THIRDS);
@@ -1547,7 +1547,7 @@ static void tank_build() {
   mk_rule(g_sizeTune, 0, 0, 652);
   lv_obj_set_pos(mk_label(g_sizeTune, "TUNING", FONT_S, C_DIM), 0, 12);
   mk_wrapped(g_sizeTune, "Did it warn too early, or run dry with no warning? If you have added NO water since you last tapped TANK REFILLED, "
-                         "tap how much is really left. It learns how fast your tank empties.", 0, 38, 652, FONT_XS, C_TEXT);
+                         "tap how much is really left: it learns how fast your tank empties. Under a third, but not empty? Leave it: that is close enough.", 0, 34, 652, FONT_XS, C_TEXT);
   mk_btn(g_sizeTune, "EMPTY", 0, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_EMPTY);
   mk_btn(g_sizeTune, "1/3", 166, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_THIRD);
   mk_btn(g_sizeTune, "1/2", 332, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_HALF);
@@ -1772,7 +1772,7 @@ static void update_brew(const MachineData &d, bool shotActive) {
     set_text(g_lblSrc, "WEIGHT OFF");
     set_fg(g_lblSrc, C_DIM);
   } else if (d.scaleOn) {
-    set_f(g_lblWeight, "%.1f g", d.weight);
+    set_f(g_lblWeight, "%.1f g", fabsf(d.weight) < 0.05f ? 0.0f : d.weight);      // (never "-0.0 g")
     float tgt = d.targetweight > 1.0f ? d.targetweight : 1.0f;
     int pm = (int)(g_dispW / tgt * 1000.0f);
     if (pm < 0) pm = 0;

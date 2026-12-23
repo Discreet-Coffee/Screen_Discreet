@@ -9,19 +9,17 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <fstream>
-#include <sstream>
 
 #include "Arduino.h"
 #include "Preferences.h"
-#include "fake_net.h"
 #include "lvgl.h"
 #include "screen_discreet_ui.h"
 
 static const int W = 1024, H = 600;
-static uint32_t s_now = 1000;
+static volatile uint32_t s_now = 1000;
 static bool s_restarted = false;
 extern "C" uint32_t millis(void) { return s_now; }
+void (*eachStep)() = nullptr;
 EspClass ESP;
 void EspClass::restart() { s_restarted = true; }
 
@@ -46,11 +44,12 @@ static void touch(lv_indev_drv_t*, lv_indev_data_t* d) {
 // (the clock: on the touchscreen the board's driver calls lv_tick_inc)
 void run(int ms) {
   for (int t = 0; t < ms; t += 5) {
-    s_now += 5;
+    s_now = s_now + 5;
 #if !LV_TICK_CUSTOM
     lv_tick_inc(5);
 #endif
     lv_timer_handler();
+    if (eachStep) eachStep();
   }
 }
 
@@ -98,7 +97,12 @@ static lv_obj_t* findButton(const char* text, int nth) {
 }
 static bool pressAt(const char* text, int nth) {
   lv_obj_t* b = findButton(text, nth);
-  if (!b) { problem(std::string("no button says \"") + text + "\""); return false; }
+  if (!b) {
+    std::string seen; int n = 0;
+    walk(front(), [&](lv_obj_t* o) { if (lv_obj_check_type(o, &lv_label_class) && lv_label_get_text(o)[0] && n++ < 8) seen += (n > 1 ? " | " : "") + oneLine(lv_label_get_text(o)); });
+    problem("no button says \"" + oneLine(text) + "\". In front: " + seen);
+    return false;
+  }
   lv_area_t a; lv_obj_get_coords(b, &a);
   s_x = (a.x1 + a.x2) / 2; s_y = (a.y1 + a.y2) / 2;
   s_down = true;
@@ -107,6 +111,36 @@ static bool pressAt(const char* text, int nth) {
 void hold(const char* text, int ms) { if (!pressAt(text, 0)) return; run(ms); s_down = false; run(80); }
 void tap(const char* text, int nth) { if (!pressAt(text, nth)) return; run(80); s_down = false; run(80); }
 void tapAt(int x, int y) { s_x = x; s_y = y; s_down = true; run(80); s_down = false; run(80); }
+// types on the keyboard that is showing, one real key after the other
+static lv_obj_t* keyboard() {
+  lv_obj_t* kb = nullptr;
+  walk(front(), [&](lv_obj_t* o) { if (lv_obj_check_type(o, &lv_keyboard_class)) kb = o; });
+  return kb;
+}
+static bool tapKey(const char* key) {
+  lv_obj_t* kb = keyboard();
+  if (!kb) { problem("no keyboard to type on"); return false; }
+  lv_btnmatrix_t* m = (lv_btnmatrix_t*)kb;
+  for (uint16_t i = 0; i < m->btn_cnt; i++) {
+    const char* k = lv_btnmatrix_get_btn_text(kb, i);
+    if (!k || strcmp(k, key) != 0) continue;
+    const lv_area_t& a = m->button_areas[i];
+    tapAt(kb->coords.x1 + (a.x1 + a.x2) / 2, kb->coords.y1 + (a.y1 + a.y2) / 2);
+    return true;
+  }
+  return false;
+}
+void typeText(const char* text) {
+  for (; *text; text++) {
+    const char one[2] = {*text, 0};
+    if (tapKey(one)) continue;
+    // on another set of keys: small letters, capitals, or figures
+    bool done = false;
+    for (const char* set : {"abc", "1#", "ABC"}) if (!done && tapKey(set)) done = tapKey(one);
+    if (!done) problem(std::string("no key for \"") + one + "\"");
+  }
+}
+void typeEnter() { if (!tapKey(LV_SYMBOL_OK)) problem("no tick on the keyboard"); }
 bool shows(const char* part) {
   bool yes = false;
   walk(front(), [&](lv_obj_t* o) { if (lv_obj_check_type(o, &lv_label_class) && strstr(lv_label_get_text(o), part)) yes = true; });
@@ -212,30 +246,6 @@ void picture(const char* name) {
   fclose(f);
 }
 
-// ---- a real shot ----
-bool playShot(const char* csv, float untilS, float startTempC) {
-  std::ifstream in(csv);
-  std::string line;
-  uint32_t t0 = s_now;
-  bool any = false;
-  while (std::getline(in, line)) {
-    if (line.empty() || line[0] == '#' || line[0] == 's') continue;
-    std::stringstream ss(line); std::string v; std::vector<float> n;
-    while (std::getline(ss, v, ',')) n.push_back(strtof(v.c_str(), nullptr));
-    if (n.size() < 6 || n[0] > untilS) break;
-    if (!any) { fake::data.brewOn = true; any = true; }
-    fake::data.actime = (int)n[0];
-    fake::data.pumppower = (int)n[1];
-    fake::data.pressure = n[2];
-    fake::data.weight = fake::data.weightSource == 3 ? n[5] : n[3];
-    fake::data.temp = startTempC - 1.6f * sinf(std::min(n[0], 26.0f) / 26.0f * 3.1416f);   // the logs have no temperature: a typical dip
-    const uint32_t due = t0 + (uint32_t)(n[0] * 1000);
-    if (due > s_now) run(due - s_now);
-  }
-  if (!any) problem(std::string("no readings in ") + csv);
-  return any;
-}
-
 int main(int argc, char** argv) {
   bool dark = false;
   std::vector<std::string> only;
@@ -253,7 +263,6 @@ int main(int argc, char** argv) {
     if (pid == 0) {
       s_scene = sc.name;
       Preferences().putBool("darkMode", dark);
-      fake::reset();
       lv_init();
       static lv_color_t buf[W * H];
       static lv_disp_draw_buf_t db;
@@ -266,6 +275,7 @@ int main(int argc, char** argv) {
       lv_indev_drv_init(&id);
       id.type = LV_INDEV_TYPE_POINTER; id.read_cb = touch;
       lv_indev_drv_register(&id);
+      sceneSetup();
       ui_init();
       run(600);
       memory("after start-up");

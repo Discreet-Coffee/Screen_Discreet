@@ -6,6 +6,9 @@
 #include <fstream>
 #include <sstream>
 
+#include <algorithm>
+
+#include "Arduino.h"
 #include "fake_net.h"
 #include "lvgl.h"
 #include "preview.h"
@@ -28,6 +31,32 @@ static void raise(const AlertInfo& a) {
   alerts.seq++;
 }
 
+// a real logged shot, as the machine would report it
+static bool playShot(const char* csv, float untilS, float startTempC = 93.0f) {
+  std::ifstream in(csv);
+  std::string line;
+  const uint32_t t0 = millis();
+  bool any = false;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#' || line[0] == 's') continue;
+    std::stringstream ss(line); std::string v; std::vector<float> n;
+    while (std::getline(ss, v, ',')) n.push_back(strtof(v.c_str(), nullptr));
+    if (n.size() < 6 || n[0] > untilS) break;
+    if (!any) { data.brewOn = true; any = true; }
+    data.actime = (int)n[0];
+    data.pumppower = (int)n[1];
+    data.pressure = n[2];
+    data.weight = data.weightSource == 3 ? n[5] : n[3];
+    data.temp = startTempC - 1.6f * sinf(std::min(n[0], 26.0f) / 26.0f * 3.1416f);   // the logs have no temperature: a typical dip
+    const uint32_t due = t0 + (uint32_t)(n[0] * 1000);
+    if (due > millis()) run(due - millis());
+  }
+  if (!any) check(false, "the logged shot has readings");
+  return any;
+}
+
+void sceneSetup() { reset(); }
+
 static void openAdvanced() { tap("Tuning"); tap("ADVANCED"); }
 
 static void opvLog(const char* csv) {
@@ -44,7 +73,7 @@ static const char* kForgotten = "Brew switch not turned on: the test has been re
 
 const std::vector<Scene> kScenes = {
   // ---- the Brew page ----
-  {"brew_idle", [] { data.temp = 93; picture("brew_idle"); }},
+  {"brew_idle", [] { data.temp = 93; data.weight = -0.04f; picture("brew_idle"); check(shows("0.0 g") && !shows("-0.0"), "an empty scale reads 0.0, not -0.0"); }},
 #ifndef OLD_SCREEN
   {"brew_idle_no_tank", [] { data.tankOn = false; data.tankSizeL = 0; picture("brew_idle_no_tank"); }},
 #endif
