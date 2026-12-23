@@ -2,7 +2,7 @@
 
 > **Latest release: V1.5.0 (22 Dec 2026),** for machine firmware [V2.4.0](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.4.0). Update both together. What has not been checked yet is in the [release notes](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest). Please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
 
-The touchscreen for **Discreet**, an open-source espresso machine controller. It runs on a
+The touchscreen for **Discreet**, a free espresso machine controller. It runs on a
 **Waveshare ESP32-S3 Touch LCD 7B** (7 inch, 1024 x 600) and talks to the machine
 over Wi-Fi: it shows temperature, pressure and the shot graph, and sends the
 button presses to the machine.
@@ -137,3 +137,16 @@ Arduino IDE port list as `discreet-screen`.
 ## Related
 
 The machine firmware is a separate project: [Discreet-Coffee/Discreet_v2.0](https://github.com/Discreet-Coffee/Discreet_v2.0).
+
+## License
+
+**Free for your own machine. Not for making money.** From V1.5.0 the code is under the
+[PolyForm Noncommercial License 1.0.0](LICENSE). In short:
+
+- **You can** use it, change it, build it and share it, for your own machine, for fun, for study, or for a charity or school.
+- **You can't** sell it, sell machines or kits with it, or use it in a business, without asking first. Have something in mind?
+  [Get in touch](https://discreetcoffee.co.uk/contact).
+- If you share it, pass on the licence and the "Required Notice" line at the top of it.
+
+Versions before V1.5.0 were published under GPL v3 and stay under it. The libraries inside the firmware have their own licences:
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

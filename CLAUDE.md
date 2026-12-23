@@ -46,6 +46,11 @@ This project is separate from the machine firmware (`../Discreet_V2.0/`, its own
   (Defaults > WI-FI) sends the machine new Wi-Fi details (Skorch's decision, 2026-12-09). It
   never reads the machine's Wi-Fi details back.
 
+## Licence
+
+Non-commercial: PolyForm Noncommercial 1.0.0 (Skorch, 2026-12-23, from V1.5.0). Never call the project open source, and never add a
+library or code under the GPL: it could not be shared under these terms. New libraries go in THIRD_PARTY_LICENSES.md.
+
 ## Secrets
 
 Since V1.2.0 there are no Wi-Fi details in the code: they are chosen on the touchscreen (the
