@@ -22,7 +22,7 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 - **Changed:** Defaults is now Tuning, with PID and ADVANCED pages of their own. Maintenance is listed first in Profiles. Predicted weight's texts say that up to about 5 g either way is normal, and to check it with scales every few weeks.
 - **Fixed:** button taps made while the machine is off are not sent later, machine errors come in front of other cards, the graph holds still after a shot, and FLUSH waits for the machine before it says to switch on.
 - **Building it yourself:** copy `lvgl_settings/lv_conf.h` next to your `lvgl` folder, or it will not build.
-- **The first automatic tests** (`tests/`): every page and card drawn on a PC in light and dark mode, 49 scenes that press the real buttons, a memory-error checker, and the graphics memory measured as on the ESP32 (36% used at most). GitHub runs them on every push.
+- **The first automatic tests** (`tests/`): every page and card drawn on a PC in light and dark mode, 51 scenes that press the real buttons, a memory-error checker, and the graphics memory measured as on the ESP32 (36% used at most). GitHub runs them on every push.
 - **Upgrading:** a 3-way valve relay fitted? Switch "3-way valve relay fitted" on (Tuning, ADVANCED), or shots no longer let the pressure go.
 - Otherwise the code is V1.4.16 with the new version number. The build no longer leaves folder names from the PC inside the firmware file (tools/build_screen.sh).
 - **Not checked on the screen yet:** the water tank's cards, the flush card (V1.4.16) and the last part of the new install test.
