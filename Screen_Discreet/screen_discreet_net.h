@@ -67,6 +67,7 @@ struct MachineData {
   int      wifiMode = -1;
   char     wifiReason[12] = "";
   bool     wifiHomeBack = false;
+  char     wifiHome[33] = "";        // your Wi-Fi, as the machine has it: joined, or being tried (V2.4.0; "" = none, or an older machine)
   // new Wi-Fi details sent with net_machine_wifi (machine V2.2.1): which try, and
   // 0 none, 1 trying, 2 joined, 3 failed
   uint32_t wifiTryId = 0;
@@ -179,6 +180,7 @@ bool net_on_own();                                  // on the machine's own netw
 enum { MW_IDLE = 0, MW_SENDING = 1, MW_SENT = 2, MW_FAILED = 3 };
 void net_machine_wifi(const char* ssid, const char* pass);
 int  net_machine_wifi_status(uint32_t* tryId, char* message, size_t n);   // MW_..., and the machine's reason
+bool net_machine_wifi_cancel();                     // not sent yet: forget it (true). false: it is on its way, or nothing to send
 void net_wifi_use_next();                           // the machine joined: the screen moves to it too
 void net_wifi_next_clear();                         // it didn't: forget it
 

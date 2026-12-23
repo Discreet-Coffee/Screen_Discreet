@@ -215,6 +215,21 @@ const std::vector<Scene> kScenes = {
      tap("Profiles"); run(400); tap("Lever 9 to 6"); run(300); tap("EDIT"); run(400); tap("3 bar"); run(300); picture("everything_step_panel"); tap("DONE"); run(200);
      tapAt(100, 125 + 0); run(300); picture("everything_keyboard"); }},
   // ---- Wi-Fi ----
+  // MACHINE WI-FI: which Wi-Fi the machine has, and never waiting for ever (Skorch, 2026-12-23)
+  {"wifi_machine", [] {
+     networks = {{"Home Wi-Fi", -48, false}, {"Upstairs", -61, false}, {"Discreet Coffee", -55, false}, {"Cafe guest", -83, true}}; data.wifiMode = 0; put(data.wifiHome, "Home Wi-Fi");
+     tap("Tuning"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(1500); check(shows("The machine is on Home Wi-Fi"), "SCREEN WI-FI says which Wi-Fi the machine is on"); picture("wifi_both_named");
+     tap("MACHINE WI-FI"); run(1500); check(shows("The machine is on Home Wi-Fi") && shows("The screen uses Home Wi-Fi"), "so does MACHINE WI-FI"); picture("wifi_machine");
+     mwStatus = MW_SENDING; tap("Cafe guest"); run(300); check(sentHas("machine wifi Cafe guest"), "the details are sent"); check(shows("Sending it to the machine"), "it says so");
+     data.online = false; run(5000); check(shows("Looking for the machine"), "after a few seconds it says it is looking for the machine"); check(shows("can't see the machine"), "and that it can't see it");
+     run(11000); check(sentHas("machine wifi cancelled") && shows("Not sent"), "after 15 s it gives up, says it was not sent, and takes it back"); picture("wifi_machine_not_sent");
+     data.online = true; mwStatus = MW_SENDING; tap("Cafe guest"); run(300); mwStatus = MW_SENT; data.wifiTryId = 1; data.wifiTryState = 1; put(data.wifiHome, "Cafe guest"); run(400); check(shows("The machine is joining Cafe guest"), "and it can be tried again"); picture("wifi_machine_joining"); }},
+  {"wifi_machine_own", [] {
+     networks = {{"Home Wi-Fi", -48, false}, {"Discreet Coffee", -55, false}}; data.wifiMode = 1; put(data.wifiReason, "cantJoin"); put(data.wifiHome, "Old router"); run(300); tap("OK");
+     tap("Tuning"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(800); check(shows("The machine can't join Old router"), "on its own Wi-Fi: which one it is looking for"); picture("wifi_machine_own"); }},
+  {"wifi_long_names", [] {
+     networks = {{"Home Wi-Fi", -48, false}}; data.wifiMode = 1; put(data.wifiReason, "cantJoin"); put(data.wifiHome, "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"); run(300); tap("OK");
+     tap("Tuning"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(800); picture("wifi_long_names"); }},
   {"wifi", [] { networks = {{"Home Wi-Fi", -48, false}, {"Discreet Coffee", -55, false}, {"Next door", -78, false}, {"Cafe guest", -83, true}}; tap("Tuning"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(1500); picture("wifi"); tap("Next door"); run(400); picture("wifi_password"); }},
   // ---- updating the screen ----
   {"update", [] { ui_ota_show(64, "Receiving update - do not power off"); picture("update"); }},

@@ -136,8 +136,9 @@ the rest. Do the same for future releases.
 Skorch's design, asked one question at a time: when the machine has been out of reach for 1 minute
 (switched off; the screen has its own USB supply) and nobody has touched the screen for 1 minute, the
 screen shows the `.jpg`/`.jpeg` photos in the root of its own SD card: shuffled (no repeats until all
-have shown), 10 s each, the whole photo with black bars, a short fade through black. Only the machine
-coming back stops it; taps do nothing (no on/off switch: Skorch switches the screen off at the wall).
+have shown), 10 s each, the whole photo with black bars, a short fade through black. The machine
+coming back stops it, and since 2026-12-23 (V1.5.0) so does a tap: Skorch could not get to the Wi-Fi page past it. They start
+again after a minute with no touch.
 No card or no photos: nothing changes (it looks again every minute). Card FAT32 only (exFAT is off in
 this board package). Up to 1,000 photos; phone photos are turned by their EXIF tag; progressive JPEGs
 are skipped. Code: `screen_discreet_photos.cpp` (a "photos" task on core 0 decodes with the chip's ROM

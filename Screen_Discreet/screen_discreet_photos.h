@@ -4,8 +4,8 @@
 //  When the coffee machine has been out of reach for PHOTO_START_MS (it is switched
 //  off) and the screen hasn't been touched for as long, the screen shows the JPEG
 //  photos in the root of its SD card: shuffled, PHOTO_SHOW_MS each, the whole photo
-//  with black bars, fading through black. Only the machine coming back stops it
-//  (taps do nothing). No card, or no photos on it: nothing changes.
+//  with black bars, fading through black. The machine coming back stops it, and
+//  so does a tap (since 2026-12-23; they start again after a minute with no touch). No card, or no photos on it: nothing changes.
 //  The card must be FAT32: exFAT is switched off in this board package.
 // ============================================================================
 #pragma once

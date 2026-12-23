@@ -3244,6 +3244,7 @@ static void ui_tick(lv_timer_t *t) {
 // Opens by itself when no Wi-Fi is saved yet; also from Defaults > WI-FI, the red
 // "No Wi-Fi" banner and the No Wi-Fi pop-up. Built the first time it is opened.
 #define WIFI_JOIN_TIMEOUT_MS 15000
+#define WIFI_SEND_TIMEOUT_MS 15000     // MACHINE WI-FI: the machine out of reach this long, and nothing sent
 static lv_obj_t *g_wfOv = NULL, *g_wfList, *g_wfStatus, *g_wfNow, *g_wfTitle, *g_wfMachineBtn;
 // MACHINE WI-FI (machine V2.2.1): the list sets the machine's Wi-Fi instead of the screen's.
 // The machine tries it at once; once it has joined, the screen moves to it too.
@@ -3280,6 +3281,7 @@ static void wifi_close() {
   lv_obj_add_flag(g_wfOv, LV_OBJ_FLAG_HIDDEN);
   g_wfJoining = false;
   g_wfCloseAt = 0;
+  if (g_wfm == WFM_SENDING) net_machine_wifi_cancel();   // closed before it went: it must not go later by itself
   g_wfm = WFM_OFF;
   net_wifi_setup_mode(false);
 }
@@ -3367,8 +3369,10 @@ static void wf_build() {
 
   g_wfTitle = mk_label(g_wfOv, "", FONT_L, C_TEXT);
   lv_obj_set_pos(g_wfTitle, 40, 28);
-  g_wfNow = mk_label(g_wfOv, "", FONT_S, C_DIM);
-  lv_obj_set_pos(g_wfNow, 40, 80);
+  g_wfNow = mk_label(g_wfOv, "", FONT_S, C_TEXT);
+  lv_obj_set_pos(g_wfNow, 40, 72);                      // two lines: what to do, then who is on what (wf_where)
+  lv_label_set_long_mode(g_wfNow, LV_LABEL_LONG_DOT);
+  lv_obj_set_size(g_wfNow, 944, 40);
 
   g_wfList = lv_obj_create(g_wfOv);
   lv_obj_set_pos(g_wfList, 40, 120);
@@ -3414,15 +3418,27 @@ static void wf_build() {
   lv_obj_add_event_cb(kb, wf_kb_cb, LV_EVENT_ALL, NULL);
 }
 
+// Under the title, kept up to date while it is open: what to choose, and which Wi-Fi the screen and the machine
+// have now (Skorch, 2026-12-23: "so we know what Wi-Fi the machine is trying to connect to"; machine V2.4.0).
+static void wf_where(const MachineData &d, bool online) {
+  char ssid[33], me[64], it[150], b[380];
+  if (net_wifi_saved(ssid, sizeof(ssid))) snprintf(me, sizeof(me), "The screen uses %s.", ssid);
+  else snprintf(me, sizeof(me), "The screen has no Wi-Fi yet.");
+  it[0] = 0;
+  if (!online)                      snprintf(it, sizeof(it), "The screen can't see the machine at the moment.");
+  else if (d.wifiTryState == 1)     snprintf(it, sizeof(it), "The machine is joining %s.", d.wifiHome);
+  else if (d.wifiMode == 0 && d.wifiHome[0]) snprintf(it, sizeof(it), "The machine is on %s.", d.wifiHome);
+  else if (d.wifiMode == 1 && !d.wifiHome[0] && !strcmp(d.wifiReason, "notSet")) snprintf(it, sizeof(it), "The machine has no Wi-Fi yet, so it runs its own.");
+  else if (d.wifiMode == 1 && d.wifiHome[0]) snprintf(it, sizeof(it), d.wifiHomeBack ? "The machine can see %s again, but still runs its own Wi-Fi." : "The machine can't join %s, so it runs its own Wi-Fi.", d.wifiHome);
+  const bool machine = g_wfMachineBtn && lv_obj_has_flag(g_wfMachineBtn, LV_OBJ_FLAG_HIDDEN);      // which of the two pages this is
+  snprintf(b, sizeof(b), "%s\n%s   %s", machine ? "Choose the Wi-Fi for the coffee machine. The screen moves to it too." : "Choose the same network as the coffee machine.",
+           machine ? it : me, machine ? me : it);
+  set_text(g_wfNow, b);
+}
+
 static void wifi_open() {
   if (!g_wfOv) wf_build();
   g_wfAutoOpen = false;                                // opened by the user (the automatic open sets it after)
-  char ssid[33], b[120];
-  if (net_wifi_saved(ssid, sizeof(ssid)))
-    snprintf(b, sizeof(b), "Choose the same network as the coffee machine.   Saved now: %s", ssid);
-  else
-    snprintf(b, sizeof(b), "Choose the same network as the coffee machine.");
-  set_text(g_wfNow, b);
   set_text(g_wfTitle, LV_SYMBOL_WIFI "  SCREEN WI-FI");
   lv_obj_clear_flag(g_wfMachineBtn, LV_OBJ_FLAG_HIDDEN);
   g_wfm = WFM_OFF;
@@ -3442,7 +3458,6 @@ static void wifi_open_machine() {
   lv_obj_clear_flag(g_wfOv, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(g_wfKbOv, LV_OBJ_FLAG_HIDDEN);
   set_text(g_wfTitle, LV_SYMBOL_WIFI "  MACHINE WI-FI");
-  set_text(g_wfNow, "Choose the Wi-Fi for the coffee machine. The screen moves to it too.");
   lv_obj_add_flag(g_wfMachineBtn, LV_OBJ_FLAG_HIDDEN);
   g_wfJoining = false;
   g_wfCloseAt = 0;
@@ -3527,6 +3542,12 @@ static void wf_machine_tick(const MachineData &d) {
       g_wfm = WFM_PICK; net_wifi_next_clear();
       snprintf(b, sizeof(b), "Not sent: %s.", m);
       wf_status(b, C_RED);
+    } else if (lv_tick_elaps(g_wfmAt) > WIFI_SEND_TIMEOUT_MS && net_machine_wifi_cancel()) {
+      // it waited here for ever when the machine was out of reach, then sent it once it was back (Skorch, 2026-12-23)
+      g_wfm = WFM_PICK;
+      wf_status("Not sent: the screen can't reach the machine. Check it is switched on and in range, then tap the network again.", C_RED);
+    } else if (lv_tick_elaps(g_wfmAt) > 4000) {
+      wf_status("Looking for the machine, to send it...", C_AMBER);
     }
   } else if (g_wfm == WFM_TRYING) {
     const bool ours = d.wifiTryId == g_wfmTryId;
@@ -3573,6 +3594,7 @@ static void wifi_tick(int link, const MachineData &d, bool online) {
     g_wfAutoScanAt = lv_tick_get();
   }
   if (!wifi_is_open()) { g_wfAutoOpen = false; return; }
+  wf_where(d, online);
   if (g_wfAutoOpen && g_wfm == WFM_OFF && !g_wfJoining && !g_wfScanning && !g_wfCloseAt &&
       lv_tick_elaps(g_wfAutoScanAt) > 15000) {
     g_wfAutoScanAt = lv_tick_get();

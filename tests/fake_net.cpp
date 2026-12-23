@@ -114,6 +114,7 @@ bool net_wifi_connected() { return wifiConnected; }
 bool net_on_own() { return onOwn; }
 void net_machine_wifi(const char* ssid, const char*) { log(std::string("machine wifi ") + ssid); }
 int  net_machine_wifi_status(uint32_t* tryId, char* m, size_t n) { if (tryId) *tryId = 1; put(m, n, message.c_str()); return mwStatus; }
+bool net_machine_wifi_cancel() { log("machine wifi cancelled"); mwStatus = MW_IDLE; return true; }
 void net_wifi_use_next() {}
 void net_wifi_next_clear() {}
 

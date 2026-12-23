@@ -295,6 +295,7 @@ static void ph_task(void *) {
 enum { P_OFF, P_STARTING, P_FIRST, P_FADE_IN, P_SHOW, P_FADE_OUT };
 static int      s_ui = P_OFF;
 static bool     s_hold = false;
+static bool     s_tapped = false;            // the frame was tapped: back to the coffee pages
 static int      s_myGen = 0;
 static int      s_cur = 0;                   // the picture on show
 static uint32_t s_offlineSince = 0, s_retryAt = 0, s_stateMs = 0;
@@ -304,6 +305,7 @@ static lv_obj_t *s_ov = NULL, *s_img = NULL;
 static lv_img_dsc_t s_dsc[2];
 
 static void ph_ui_stop() {
+  s_tapped = false;
   if (s_ov) { lv_obj_del(s_ov); s_ov = NULL; s_img = NULL; }   // nothing on screen uses the pictures now
   s_run = false;                                               // so the task may free them
   s_ui = P_OFF;
@@ -327,6 +329,11 @@ static void ph_ui_start() {
   s_ui = P_STARTING;
 }
 
+// A tap leaves the photos (Skorch, 2026-12-23: "it was on the picture frame, and I was trying to get back to the coffee
+// display so I could change the Wi-Fi"). On letting go, and closed later by photos_tick(), so the same tap can't
+// press a button behind it. They start again after PHOTO_START_MS with no touch, if the machine is still away.
+static void ph_tap_cb(lv_event_t *e) { (void)e; s_tapped = true; }
+
 static void ph_ui_show_first() {
   for (int i = 0; i < 2; i++) {
     memset(&s_dsc[i], 0, sizeof(s_dsc[i]));
@@ -345,7 +352,9 @@ static void ph_ui_show_first() {
   lv_obj_set_style_radius(s_ov, 0, 0);
   lv_obj_set_style_pad_all(s_ov, 0, 0);
   lv_obj_clear_flag(s_ov, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_flag(s_ov, LV_OBJ_FLAG_CLICKABLE);                // taps land here and do nothing
+  lv_obj_add_flag(s_ov, LV_OBJ_FLAG_CLICKABLE);                // taps land here, never on the page behind
+  lv_obj_add_event_cb(s_ov, ph_tap_cb, LV_EVENT_RELEASED, NULL);
+  lv_obj_add_event_cb(s_ov, ph_tap_cb, LV_EVENT_PRESS_LOST, NULL);
   s_img = lv_img_create(s_ov);
   lv_obj_set_pos(s_img, 0, 0);
   s_cur = 0;
@@ -370,7 +379,8 @@ void photos_tick(bool online) {
     ph_ui_start();
     return;
   }
-  if (online || s_hold) { ph_ui_stop(); return; }                     // the machine is back
+  const bool loading = s_ui == P_STARTING || s_ui == P_FIRST;         // no photo yet: the coffee pages still show
+  if (online || s_hold || s_tapped || (loading && lv_disp_get_inactive_time(NULL) < 1000)) { ph_ui_stop(); return; }   // the machine is back, or a tap
 
   const int done = s_done;
   switch (s_ui) {

@@ -149,6 +149,7 @@ static bool pollValues() {
   d.wifiMode         = strcmp(wm, "own") == 0 ? 1 : wm[0] ? 0 : -1;
   copyText(d.wifiReason, sizeof(d.wifiReason), wifi["ownReason"] | "");
   d.wifiHomeBack     = wifi["homeBack"] | false;
+  copyText(d.wifiHome, sizeof(d.wifiHome), wifi["homeName"] | "");
   d.wifiTryId        = wifi["tryId"] | 0;
   const char* ts     = wifi["tryState"] | "";
   d.wifiTryState     = strcmp(ts, "trying") == 0 ? 1 : strcmp(ts, "joined") == 0 ? 2 : strcmp(ts, "failed") == 0 ? 3 : 0;
@@ -998,10 +999,13 @@ static void resolveMachine() {
 
 // POST /api/wifi with the details from net_machine_wifi.
 static void processMachineWifi() {
-  if (!g_mwRequested) return;
-  g_mwRequested = false;
   JsonDocument doc;
-  lock(); doc["ssid"] = g_nextSsid; doc["password"] = g_nextPass; unlock();
+  lock();
+  const bool go = g_mwRequested;                // under the lock, as net_machine_wifi_cancel() can take it back
+  g_mwRequested = false;
+  if (go) { doc["ssid"] = g_nextSsid; doc["password"] = g_nextPass; }
+  unlock();
+  if (!go) return;
   String json, body;
   serializeJson(doc, json);
   const int code = httpRequest("POST", "/api/wifi", &json, &body);
@@ -1171,8 +1175,16 @@ void net_machine_wifi(const char* ssid, const char* pass) {
   snprintf(g_nextPass, sizeof(g_nextPass), "%s", pass);
   g_mwState = MW_SENDING;
   g_mwMessage[0] = 0;
-  unlock();
   g_mwRequested = true;
+  unlock();
+}
+
+bool net_machine_wifi_cancel() {
+  lock();
+  const bool waiting = g_mwRequested;
+  if (waiting) { g_mwRequested = false; g_mwState = MW_IDLE; g_nextSsid[0] = 0; g_nextPass[0] = 0; }
+  unlock();
+  return waiting;
 }
 
 int net_machine_wifi_status(uint32_t* tryId, char* message, size_t n) {

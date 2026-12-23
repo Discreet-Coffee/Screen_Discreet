@@ -58,7 +58,7 @@ machine would refuse. Errors and warnings from the machine pop up on any page.
 
 **Photo frame.** Put JPEG photos in the root of an SD card (FAT32) in the screen. When the machine
 has been off for a minute, and nobody has touched the screen for a minute, it shows them for
-10 seconds each until the machine comes back. With no card or no photos, nothing changes.
+10 seconds each until the machine comes back or you tap the screen. With no card or no photos, nothing changes.
 
 ## What you need
 
