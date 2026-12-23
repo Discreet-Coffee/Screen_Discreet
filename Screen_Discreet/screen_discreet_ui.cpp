@@ -648,8 +648,8 @@ static void build_brew_page(lv_obj_t *page) {
   lv_obj_align(g_lblWeight, LV_ALIGN_TOP_MID, 0, 108);
   g_lblWeightSub = mk_label(c2, "target --", FONT_M, C_DIM);
   lv_obj_align(g_lblWeightSub, LV_ALIGN_TOP_MID, 0, 174);
-  // bottom left, in the corner the ring leaves free
-  g_btnWeightOn = mk_btn(c2, "ON", 12, 244, 64, 36, C_GREEN, C_WHITE, FONT_S, weight_toggle_cb, NULL);
+  // in the middle, under the target weight (Skorch, 2026-12-23)
+  g_btnWeightOn = mk_btn(c2, "ON", 130, 208, 64, 36, C_GREEN, C_WHITE, FONT_S, weight_toggle_cb, NULL);
 
   lv_obj_t *c3 = mk_card(page, 684, 10, 330, 292);
   lv_obj_t *t3 = mk_label(c3, "TEMPERATURE", FONT_S, C_DIM);
@@ -663,13 +663,14 @@ static void build_brew_page(lv_obj_t *page) {
   style_ring(g_arcT, C_BLUE, 20);
 
   g_arcTMark = lv_arc_create(c3);
-  lv_obj_set_size(g_arcTMark, 262, 262);
-  lv_obj_align(g_arcTMark, LV_ALIGN_TOP_MID, 0, 22);
+  lv_obj_set_size(g_arcTMark, 256, 256);          // a line across the ring, 3 px past it on both sides, as on the web page
+  lv_obj_align(g_arcTMark, LV_ALIGN_TOP_MID, 0, 25);
   lv_arc_set_rotation(g_arcTMark, 135);
   lv_arc_set_bg_angles(g_arcTMark, 180, 184);
   lv_obj_remove_style(g_arcTMark, NULL, LV_PART_KNOB);
   lv_obj_clear_flag(g_arcTMark, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_arc_width(g_arcTMark, 26, LV_PART_MAIN);
+  lv_obj_set_style_arc_rounded(g_arcTMark, false, LV_PART_MAIN);
   lv_obj_set_style_arc_color(g_arcTMark, C_TEXT, LV_PART_MAIN);
   lv_obj_set_style_arc_opa(g_arcTMark, LV_OPA_TRANSP, LV_PART_INDICATOR);
 
@@ -1825,10 +1826,10 @@ static void update_brew(const MachineData &d, bool shotActive) {
     lv_color_t col = (fabsf(diff) <= 2.0f) ? C_GREEN : (diff < 0 ? C_BLUE : C_RED);
     set_ring(g_arcT, col);
 
-    int rel = (int)(270.0f * (float)d.setpoint / 150.0f);
-    if (rel < 2) rel = 2;
-    if (rel > 268) rel = 268;
-    lv_arc_set_bg_angles(g_arcTMark, rel - 2, rel + 2);
+    int from = (int)lroundf(270.0f * (float)d.setpoint / 150.0f - 1.5f);      // 3 degrees wide, the target in its middle
+    if (from < 0) from = 0;
+    if (from > 267) from = 267;
+    lv_arc_set_bg_angles(g_arcTMark, from, from + 3);
   }
 
   {
