@@ -19,13 +19,15 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 - **Skorch's answers of 2026-12-23:** 12 bar at most; TARE says NOT NOW during a shot; the pump, OPV and install tests say to turn the brew switch on within 10 seconds, and show the machine's message when it resets one.
 - **Fixed: the screen could freeze** (found 2026-12-23, while drawing its pages on a PC). The graphics library had 128 KB of memory, and opening every page once needs 185 KB. V1.4.16 could freeze after a few pages, until it was unplugged; this version, with the tank's cards, would have crashed on opening the profile editor. The library now has 512 KB, from the board's big memory. If it ever fails again, the screen restarts by itself.
 - **Fixed, from the same pictures:** the seconds and bars beside the OPV test's graph now match its lines ("60 s" was drawn in the middle); buttons that can't be used for the moment can still be read (START, SAVE PUMP TEST, WATER, ON during a shot); the titles above the keyboard are no longer mixed up with the page behind; "Machine not found" no longer cuts the address in two. PID only says what it does, and the Brew page says PID only instead of a pump power of 255.
+- **The new install test: TURN THE BREW SWITCH OFF fills the screen** after the pressure part, says that the temperature test is next, and goes away by itself (Skorch, 2026-12-23: the line of text "was not obvious enough").
 - **Changed:** Defaults is now Tuning, with PID and ADVANCED pages of their own. Maintenance is listed first in Profiles. Predicted weight's texts say that up to about 5 g either way is normal, and to check it with scales every few weeks.
 - **Fixed:** button taps made while the machine is off are not sent later, machine errors come in front of other cards, the graph holds still after a shot, and FLUSH waits for the machine before it says to switch on.
 - **Building it yourself:** copy `lvgl_settings/lv_conf.h` next to your `lvgl` folder, or it will not build.
-- **The first automatic tests** (`tests/`): every page and card drawn on a PC in light and dark mode, 51 scenes that press the real buttons, a memory-error checker, and the graphics memory measured as on the ESP32 (36% used at most). GitHub runs them on every push.
+- **The first automatic tests** (`tests/`): every page and card drawn on a PC in light and dark mode, 52 scenes that press the real buttons, a memory-error checker, and the graphics memory measured as on the ESP32 (36% used at most). GitHub runs them on every push.
 - **Upgrading:** a 3-way valve relay fitted? Switch "3-way valve relay fitted" on (Tuning, ADVANCED), or shots no longer let the pressure go.
 - Otherwise the code is V1.4.16 with the new version number. The build no longer leaves folder names from the PC inside the firmware file (tools/build_screen.sh).
-- **Not checked on the screen yet:** the water tank's cards, the flush card (V1.4.16) and the last part of the new install test.
+- **Checked on the real screen (Skorch, 2026-12-23):** V1.4.16 froze on leaving ADVANCED and opening Profiles, as the pictures predicted; V1.5.0 went through every page, the profile editor and the keyboard with no freeze. The new install test ran to its end.
+- **Not checked on the screen yet:** the water tank's cards, the flush card (V1.4.16) and the full-screen TURN THE BREW SWITCH OFF.
 
 ## V1.4.16 (2026-12-22) - flashed 2026-12-22
 

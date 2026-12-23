@@ -185,6 +185,10 @@ const std::vector<Scene> kScenes = {
      for (int i = 0; i < 90; i++) instRows.push_back({(int16_t)(i * 2), (int16_t)(i * 0.72f)});
      inst.tempCount = 4; const float c[] = {40, 60, 80, 90}; for (int i = 0; i < 4; i++) inst.temps[i].c = c[i];
      run(300); picture("install_climbing"); }},
+  {"install_switch_off", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; inst.brewSwitchOn = true; put(inst.phase, "switchOff"); put(inst.pressure, "ok"); put(inst.valve, "ok"); put(inst.message, "Pressure done. Now turn the brew switch off");
+     run(300); picture("install_switch_off"); tap("STOP THE TEST"); check(sentHas("install stop"), "the full-screen card can stop the test"); run(300);
+     inst.brewSwitchOn = false; put(inst.phase, "heat"); inst.heatGraph = true; run(300); picture("install_switch_off_gone"); }},
   {"install_heating", [] {
      openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; put(inst.phase, "heat"); put(inst.pressure, "ok"); put(inst.valve, "ok"); put(inst.message, "Heating to 90 C"); inst.heatGraph = true; inst.temperatureC = 84.2f;
      inst.tempCount = 4; const float c[] = {40, 60, 80, 90}; const int s[] = {24, 41, 58, 0}; for (int i = 0; i < 4; i++) { inst.temps[i].c = c[i]; inst.temps[i].seconds = s[i]; }

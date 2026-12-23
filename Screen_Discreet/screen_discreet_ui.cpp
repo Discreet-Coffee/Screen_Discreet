@@ -4155,7 +4155,7 @@ static void opv_tick() {
 // it and shows where it is. A full-screen card: the steps and checks on the left, the graph on the right.
 #define INST_LINES (2 + INST_TEMPS_MAX)
 static lv_obj_t *g_instOv = NULL, *g_instName[INST_LINES], *g_instRes[INST_LINES], *g_instNote, *g_instStatus, *g_instChart;
-static lv_obj_t *g_instNow, *g_instGraphTitle, *g_instY[5], *g_instXEnd, *g_instStart, *g_instRelayOv, *g_instPassOv, *g_instPassTitle, *g_instPassWarn;
+static lv_obj_t *g_instNow, *g_instGraphTitle, *g_instY[5], *g_instXEnd, *g_instStart, *g_instRelayOv, *g_instSwitchOv, *g_instPassOv, *g_instPassTitle, *g_instPassWarn;
 static lv_chart_series_t *g_instSer, *g_instSerTarget;
 static bool      g_instPosting = false, g_instEndShown = true, g_instHeat = false;
 static int       g_instSeen = 0;
@@ -4221,6 +4221,7 @@ static void inst_open() {
   inst_graph(false);
   lv_chart_refresh(g_instChart);
   set_text(g_instStatus, "Looking for the machine...");
+  set_shown(g_instSwitchOv, false);
   net_inst_watch(true);
   set_shown(g_instOv, true);
 }
@@ -4295,6 +4296,17 @@ static void inst_build() {
   mk_btn(r, "NOT FITTED: CONTINUE", 24, 292, 652, 74, C_BTN, C_TEXT, FONT_M, inst_btn_cb, (void *)(intptr_t)4);
   mk_btn(r, "CANCEL", 24, 378, 652, 58, C_CARD, C_DIM, FONT_M, inst_btn_cb, (void *)(intptr_t)5);
 
+  // the pressure part is done: full screen, so it is not missed (Skorch, 2026-12-23). inst_tick() shows and hides it.
+  g_instSwitchOv = mk_overlay();
+  lv_obj_set_style_bg_color(g_instSwitchOv, C_BG, 0);
+  lv_obj_set_style_bg_opa(g_instSwitchOv, LV_OPA_COVER, 0);
+  lv_obj_align(mk_label(g_instSwitchOv, "TURN THE BREW SWITCH OFF", FONT_XL, C_BLUE), LV_ALIGN_TOP_MID, 0, 90);
+  lv_obj_t *w = mk_label(g_instSwitchOv, "The pressure test is done.\n\nNext is the temperature test: 40, 60, 80 and 90" DEG "C.\n"
+                         "It starts by itself when the brew switch goes off.\nStay with the machine.", FONT_M, C_TEXT);
+  lv_obj_set_style_text_align(w, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(w, LV_ALIGN_TOP_MID, 0, 190);
+  lv_obj_align(mk_btn(g_instSwitchOv, "STOP THE TEST", 0, 0, 420, 90, C_RED, C_WHITE, FONT_L, inst_btn_cb, (void *)(intptr_t)1), LV_ALIGN_BOTTOM_MID, 0, -60);
+
   // the end
   g_instPassOv = mk_overlay();
   lv_obj_t *p = mk_card(g_instPassOv, 142, 70, 740, 460);
@@ -4332,6 +4344,7 @@ static void inst_tick() {
   const bool valve = !strcmp(s.phase, "release") || !strcmp(s.phase, "reopen");
   const bool heating = !strcmp(s.phase, "heat"), failed = !strcmp(s.phase, "failed");
   if (s.running) g_instEndShown = false;
+  set_shown(g_instSwitchOv, !strcmp(s.phase, "switchOff"));
 
   // under START: a refusal for 6 s, else what the machine says (after START: "Test started. Now turn the brew switch on...")
   const bool own = g_instOwnNote[0] && lv_tick_elaps(g_instOwnNoteAt) < 6000;
