@@ -174,6 +174,7 @@ const std::vector<Scene> kScenes = {
      openAdvanced(); tap("CALIBRATE", 0); run(300); sent.clear(); tap("SAVE PUMP TEST"); check(sent.empty(), "SAVE PUMP TEST does nothing with nothing measured");
      cal.measured = 12; cal.flowOk = true; put(cal.phase, "done"); put(cal.message, "All done: brew switch off, and empty the jug"); run(300); picture("calibrate_measured");
      tap("SAVE PUMP TEST"); check(sentHas("saveFlow"), "and is sent once the test is done"); }},
+  {"calibrate_new_numbers", [] { cal.retainG = 38; cal.highLossGPerS = 0; openAdvanced(); tap("CALIBRATE", 0); run(300); check(shows("38.0 g never reaches the cup."), "the one number it learns, in words"); picture("calibrate_new_numbers"); }},
   // ---- the new install test ----
   {"install", [] {
      openAdvanced(); tap("NEW INSTALL"); run(300); picture("install");

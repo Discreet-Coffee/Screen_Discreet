@@ -4565,8 +4565,10 @@ static void pwc_tick() {
   else b[0] = 0;
   set_text(g_pwcFit, b);
   set_fg(g_pwcFit, s.withCup && s.rmsNowG <= 5.0f ? C_GREEN : C_TEXT);
-  snprintf(b, sizeof(b), "Predicted weight %s, learning %s (Tuning > ADVANCED).\nNumbers: %s. Held back %.1f g + %.2f g/s above 7 bar.",
-           s.on ? "on" : "off", s.logOn ? "on" : "off", s.builtIn ? "built in" : "your own", (double)s.retainG, (double)s.highLossGPerS);
+  int n = snprintf(b, sizeof(b), "Predicted weight %s, learning %s (Tuning > ADVANCED).\nNumbers: %s. %.1f g never reaches the cup",
+                   s.on ? "on" : "off", s.logOn ? "on" : "off", s.builtIn ? "built in" : "your own", (double)s.retainG);
+  if (s.highLossGPerS > 0) snprintf(b + n, sizeof(b) - n, ", + %.2f g/s above 7 bar.", (double)s.highLossGPerS);   // (machines before V2.4.0)
+  else                     snprintf(b + n, sizeof(b) - n, ".");
   set_text(g_pwcInUse, b);
 }
 
