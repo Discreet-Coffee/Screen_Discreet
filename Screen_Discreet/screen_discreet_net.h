@@ -36,6 +36,7 @@ struct MachineData {
   bool     weightStopOff = false; // this shot runs with no weight stop (scale ignored)
   bool     flushMode = false;     // flush mode: the brew switch just runs the pump
   bool     brewOn = false;        // the brew switch is on
+  bool     shotRunning = false;   // a shot is being made: the brew switch on, not finished, and not waiting for an answer
   bool     valveRelay = true;     // the 3-way valve relay is fitted (a setting, machine V2.3.13; older machines: counted as fitted)
   bool     pidOnly = false;       // PID only: the machine heats, and the brew switch works the pump
   bool     maintAsk = false;      // a shot in Maintenance: the pump waits for maintenanceContinue or maintenanceCancel
@@ -262,6 +263,7 @@ int  net_opv_post_status(char* message, size_t n);  // PRED_... codes; the machi
 // card is open (net_inst_watch): the machine stops heating if nobody asks for 5 minutes.
 #define INST_ROWS_MAX  400
 #define INST_TEMPS_MAX 6
+#define INST_BARS_MAX  8
 struct InstState {
   bool  valid = false;          // read at least once since net_inst_watch(true)
   bool  running = false, valveRelay = true, brewSwitchOn = false;
@@ -271,6 +273,8 @@ struct InstState {
   int   step = 0;
   float pressureBar = 0, temperatureC = 0, stepBar = 0;       // stepBar: the pressure it is climbing to
   int   pumpPower = 0;
+  int   barCount = 0;           // the pressure steps, and what each one held (0 = it has not passed)
+  struct { float bar, held; } bars[INST_BARS_MAX] = {};
   int   tempCount = 0;
   struct { float c; int seconds; bool skipped; } temps[INST_TEMPS_MAX] = {};
   bool  heatGraph = false;      // the readings are temperatures (else pressures)

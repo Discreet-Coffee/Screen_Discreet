@@ -228,6 +228,7 @@ static void opv_tick();                                         // the OPV check
 static void pwc_tick();                                         // the predicted weight calibration card
 static void inst_open();                                        // the new install test card
 static void inst_tick();
+static bool test_card_open();                                   // the install test, OPV check or calibration is open
 static void build_profiles_page(lv_obj_t *page);
 static void build_editor_page(lv_obj_t *page);
 static void profiles_on_show();
@@ -2859,6 +2860,9 @@ static int       g_dismissedN = 0, g_dismissedNext = 0;
 static uint32_t  g_alertSeenId = 0, g_alertSeq = 0;
 static bool      g_alertFirst = true;
 static MachineAlerts g_al;
+#define SHOT_LONGEST_MS 90000            // the machine ends every shot by then (its kMaxShotMs)
+static bool      g_lostShot = false;     // out of reach, and a shot was running when it last answered
+static uint32_t  g_lastAnswerAt = 0;
 static uint32_t  g_offlineSince = 0;
 static uint32_t  g_screenAlertKey = 0;   // the screen note queued (KEY_NO_WIFI / KEY_NO_MACHINE), 0 none
 static uint32_t  g_screenCond = 0;       // what is wrong now (same keys), since g_offlineSince
@@ -3057,6 +3061,7 @@ static void screen_alert_drop() {
 }
 
 static void alerts_screen_tick(bool online, int link) {
+  if (g_lostShot && !g_screenAlertKey) { g_offlineSince = lv_tick_get(); return; }   // the banner says it; no "check it is switched on" over a shot
   if (online) {
     g_offlineSince = 0;
     g_screenCond = 0;
@@ -3148,10 +3153,25 @@ static void alerts_tick(bool online, int link) {
   if (g_msgShowing && lv_tick_elaps(g_msgShownAt) >= ALERT_MESSAGE_MS) message_show_next();
 }
 
+// Contact lost while a shot was running: the machine carries on without the screen, so say that, and whether it will stop by
+// itself, instead of "can't reach the machine" (Skorch, 2026-12-24: his screen lost the machine, it looked as if the shot had
+// run for ages, and he switched it off 3 s before its weight stop). The rest of the data is the last answer.
+static void lost_shot_tick(const MachineData &d, bool online) {
+  if (online) g_lastAnswerAt = lv_tick_get();
+  g_lostShot = !online && d.shotRunning && !test_card_open() && lv_tick_elaps(g_lastAnswerAt) < SHOT_LONGEST_MS;
+}
+
+static void lost_shot_text(const MachineData &d, char *b, size_t n) {
+  const bool stops = !d.flushMode && d.weightOn && d.weightSource > 0 && !d.weightStopOff && d.targetweight > 0;
+  if (stops) snprintf(b, n, "LOST CONTACT.  The shot is still running and will stop by itself at %.0f g.", (double)d.targetweight);
+  else       snprintf(b, n, "LOST CONTACT.  The %s is still running. Switch it off by hand.", d.flushMode ? "flush" : "shot");
+}
+
 static void ui_tick(lv_timer_t *t) {
   MachineData d;
   bool online = net_get_data(d);
   int link = net_link_state();
+  lost_shot_tick(d, online);
   alerts_tick(online, link);
   wifi_tick(link, d, online);
   profiles_tick();
@@ -3167,7 +3187,7 @@ static void ui_tick(lv_timer_t *t) {
   maint_tick(d, online);
   tank_tick(d, online);
   inst_tick();
-  photos_tick(online);
+  photos_tick(online || g_lostShot);
 
   // connection indicator and banner (red strip of the machine's active errors while online)
   if (online) {
@@ -3186,6 +3206,15 @@ static void ui_tick(lv_timer_t *t) {
     } else {
       lv_obj_add_flag(g_banner, LV_OBJ_FLAG_HIDDEN);
     }
+  } else if (g_lostShot) {
+    set_bg(g_dot, C_AMBER);
+    set_text(g_lblConn, link == NET_WIFI_DOWN ? "No Wi-Fi" : "No machine");
+    set_bg(g_banner, C_AMBER);
+    set_fg(g_bannerLbl, lv_color_hex(0x1F2933));
+    char b[112];
+    lost_shot_text(d, b, sizeof(b));
+    set_text(g_bannerLbl, b);
+    set_shown(g_banner, true);
   } else if (link == NET_WIFI_DOWN || link == NET_NO_WIFI_SET) {
     set_bg(g_dot, C_RED);
     set_text(g_lblConn, "No Wi-Fi");
@@ -4177,7 +4206,10 @@ static void opv_tick() {
 // cold water, the 3-way valve, then the heater. The machine decides everything; this starts and stops
 // it and shows where it is. A full-screen card: the steps and checks on the left, the graph on the right.
 #define INST_LINES (2 + INST_TEMPS_MAX)
+#define INST_TOP   292                   // the checks start here, one every INST_ROW
+#define INST_ROW   26
 static lv_obj_t *g_instOv = NULL, *g_instName[INST_LINES], *g_instRes[INST_LINES], *g_instNote, *g_instStatus, *g_instChart;
+static lv_obj_t *g_instBar[INST_BARS_MAX], *g_instBarRes[INST_BARS_MAX];
 static lv_obj_t *g_instNow, *g_instGraphTitle, *g_instY[5], *g_instXEnd, *g_instStart, *g_instRelayOv, *g_instSwitchOv, *g_instPassOv, *g_instPassTitle, *g_instPassWarn;
 static lv_chart_series_t *g_instSer, *g_instSerTarget;
 static bool      g_instPosting = false, g_instEndShown = true, g_instHeat = false;
@@ -4271,11 +4303,21 @@ static void inst_build() {
   g_instStart = mk_btn(c, "START", 16, 112, 180, 60, C_GREEN, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)0);
   mk_btn(c, "STOP", 204, 112, 180, 60, C_RED, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)1);
   g_instStatus = inst_wrap(c, "", 16, 186, 368, FONT_S, C_BLUE);       // right under START (Skorch, V1.4.15)
+  // the checks: the pressure, with 3 to 10 bar under it in two columns (Skorch, 2026-12-24), the valve, then each temperature
   for (int i = 0; i < INST_LINES; i++) {
+    const int y = INST_TOP + INST_ROW * (i ? i + INST_BARS_MAX / 2 : 0);
     g_instName[i] = mk_label(c, "", FONT_S, C_TEXT);
-    lv_obj_set_pos(g_instName[i], 16, 386 + i * 28);
+    lv_obj_set_pos(g_instName[i], 16, y);
     g_instRes[i] = mk_label(c, "", FONT_S, C_DIM);
-    lv_obj_align(g_instRes[i], LV_ALIGN_TOP_RIGHT, -16, 386 + i * 28);
+    lv_obj_align(g_instRes[i], LV_ALIGN_TOP_RIGHT, -16, y);
+  }
+  for (int i = 0; i < INST_BARS_MAX; i++) {
+    const bool right = i >= INST_BARS_MAX / 2;
+    const int y = INST_TOP + INST_ROW * (1 + i % (INST_BARS_MAX / 2));
+    g_instBar[i] = mk_label(c, "", FONT_S, C_TEXT);
+    lv_obj_set_pos(g_instBar[i], right ? 206 : 24, y);
+    g_instBarRes[i] = mk_label(c, "", FONT_S, C_DIM);
+    lv_obj_align(g_instBarRes[i], LV_ALIGN_TOP_RIGHT, right ? -16 : -212, y);
   }
 
   lv_obj_t *g = mk_card(g_instOv, 432, 16, 576, 568);
@@ -4344,12 +4386,29 @@ static void inst_build() {
 }
 
 // One line of the checks: its name, and how it went.
-static void inst_line(int i, const char *name, const char *result, bool now) {
+static void inst_show(lv_obj_t *nameLbl, lv_obj_t *resLbl, const char *name, const char *result, bool now) {
   const char *r = !strcmp(result, "ok") ? "OK" : !strcmp(result, "warning") ? "CHECK IT" : !strcmp(result, "skipped") ? "SKIPPED"
                 : !strcmp(result, "failed") ? "FAILED" : result[0] ? result : now ? "TESTING..." : "-";
-  set_text(g_instName[i], name);
-  set_text(g_instRes[i], r);
-  set_fg(g_instRes[i], !strcmp(result, "failed") ? C_RED : !strncmp(r, "OK", 2) ? C_GREEN : r[0] == '-' ? C_DIM : C_AMBER);
+  set_text(nameLbl, name);
+  set_text(resLbl, r);
+  set_fg(resLbl, !strcmp(result, "failed") ? C_RED : !strncmp(r, "OK", 2) ? C_GREEN : r[0] == '-' ? C_DIM : C_AMBER);
+}
+static void inst_line(int i, const char *name, const char *result, bool now) { inst_show(g_instName[i], g_instRes[i], name, result, now); }
+
+// 3 to 10 bar, one by one. Each passes once it has held for 2 s with the pump off, and says what it held.
+static void inst_bars(const InstState &s) {
+  int at = 0;                                                 // the one it is on, or stopped at
+  while (at < s.barCount && s.bars[at].held > 0) at++;
+  for (int i = 0; i < INST_BARS_MAX; i++) {
+    if (i >= s.barCount) { set_text(g_instBar[i], ""); set_text(g_instBarRes[i], ""); continue; }
+    char n[16], r[24] = "";
+    snprintf(n, sizeof(n), "%.0f bar", (double)s.bars[i].bar);
+    if (s.bars[i].held > 0) snprintf(r, sizeof(r), "OK, held %.1f", (double)s.bars[i].held);
+    else if (!strcmp(s.pressure, "ok")) snprintf(r, sizeof(r), "ok");       // (the machine restarted since)
+    else if (i == at) snprintf(r, sizeof(r), "%s", !strcmp(s.pressure, "failed") ? "failed" : !strcmp(s.pressure, "warning") ? "NOT REACHED"
+                               : !strcmp(s.phase, "climb") ? "CLIMBING..." : !strcmp(s.phase, "hold") ? "HOLDING..." : "");
+    inst_show(g_instBar[i], g_instBarRes[i], n, r, false);
+  }
 }
 
 static void inst_tick() {
@@ -4376,7 +4435,8 @@ static void inst_tick() {
   set_text(g_instNote, s.warning);
   set_greyed(g_instStart, s.running, C_GREEN, C_WHITE);
 
-  inst_line(0, "Pressure, 3 to 10 bar", s.pressure, climbing);
+  inst_line(0, "Pressure, held for 2 s at each", s.pressure, climbing);
+  inst_bars(s);
   inst_line(1, "3-way valve", s.valve, valve);
   for (int i = 0; i < INST_TEMPS_MAX; i++) {
     if (i >= s.tempCount) { set_text(g_instName[2 + i], ""); set_text(g_instRes[2 + i], ""); continue; }
@@ -4396,8 +4456,13 @@ static void inst_tick() {
   // the graph
   if (s.heatGraph != g_instHeat || s.rowCount < g_instSeen) inst_graph(s.heatGraph);
   int16_t tt[64], vv[64];
-  int last = 0;
-  bool changed = false;
+  static int last = 0;                          // the newest reading's time
+  static float shownGoal = -1;
+  if (g_instSeen == 0) last = 0;
+  // the target line moves with the step: the next temperature reading can be 10 s away
+  const float goal = g_instHeat ? (heating && s.step < s.tempCount ? s.temps[s.step].c : 0) : (climbing ? s.stepBar : 0);
+  bool changed = goal != shownGoal;
+  shownGoal = goal;
   for (;;) {
     const int got = net_inst_rows(g_instSeen, tt, vv, 64);
     if (got <= 0) break;
@@ -4414,7 +4479,6 @@ static void inst_tick() {
     lv_chart_set_range(g_instChart, LV_CHART_AXIS_PRIMARY_X, 0, xMax);
     if (g_instHeat) snprintf(b, sizeof(b), "%d min", (xMax + 30) / 60); else snprintf(b, sizeof(b), "%d s", xMax / 10);
     set_text(g_instXEnd, b);
-    const float goal = g_instHeat ? (heating && s.step < s.tempCount ? s.temps[s.step].c : 0) : (climbing ? s.stepBar : 0);
     lv_chart_set_all_value(g_instChart, g_instSerTarget, LV_CHART_POINT_NONE);
     if (goal > 0) {
       lv_chart_set_value_by_id2(g_instChart, g_instSerTarget, 0, 0, (lv_coord_t)lroundf(goal * 10));
@@ -4442,6 +4506,11 @@ static lv_obj_t *g_pwcOv = NULL, *g_pwcFlowStatus, *g_pwcMeasured, *g_pwcFlowSav
 static bool      g_pwcPosting = false, g_pwcSureBuiltIn = false;
 static char      g_pwcNote[128] = "";
 static uint32_t  g_pwcNoteAt = 0, g_pwcSureAt = 0;
+
+static bool test_card_open() {
+  for (lv_obj_t *o : {g_instOv, g_opvOv, g_pwcOv}) if (o && !lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return true;
+  return false;
+}
 
 static void pwc_note(const char *t) { snprintf(g_pwcNote, sizeof(g_pwcNote), "%s", t); g_pwcNoteAt = lv_tick_get(); set_text(g_pwcFlowStatus, t); }
 static void pwc_send(const char *json) { g_pwcPosting = true; net_pcal_post(json); }

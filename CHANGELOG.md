@@ -23,15 +23,17 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 - **Tap the photo frame to go back to the coffee pages** (Skorch, 2026-12-23: he could not reach the Wi-Fi page past it). The photos start again after a minute with no touch, if the machine is still away.
 - **The Wi-Fi pages say which Wi-Fi the machine is on**, or is trying to join, next to the screen's own. It needs machine V2.4.0.
 - **Fixed: MACHINE WI-FI could stay on "Sending it to the machine..." for ever** (Skorch, 2026-12-23). If the machine dropped out of reach just then, the screen waited with no limit, and sent it by itself whenever the machine came back. Now it says it is looking for the machine, gives up after 15 s, says it was not sent, and forgets it. CLOSE forgets it too.
+- **Contact lost during a shot** (Skorch, 2026-12-24: his screen lost the machine, it looked as if the shot had run for ages, and he switched off a good shot just before its weight stop). The bar at the top now says "LOST CONTACT. The shot is still running and will stop by itself at 36 g.", or "Switch it off by hand." when there is no weight stop. No "Machine not found" pop-up and no photos over a running shot. After 90 seconds, the longest a shot can be, the usual message comes back.
+- **The new install test lists each pressure** (Skorch, 2026-12-24): 3 to 10 bar one by one, above the valve and the temperatures. Each passes only once it has held for 2 seconds with the pump off, and says what it held. It needs machine V2.4.0. The orange target line now moves as soon as the step does; it could be 10 seconds late while heating.
 - **The Brew page** (Skorch, 2026-12-23): the target temperature is a line across the ring, as on the web page (it was a rounded blob, 6 pixels too far out), and the weighing switch is in the middle, under the target weight.
 - **Changed:** Defaults is now Tuning, with PID and ADVANCED pages of their own. Maintenance is listed first in Profiles. Predicted weight's texts say that up to about 5 g either way is normal, and to check it with scales every few weeks.
 - **Fixed:** button taps made while the machine is off are not sent later, machine errors come in front of other cards, the graph holds still after a shot, and FLUSH waits for the machine before it says to switch on.
 - **Building it yourself:** copy `lvgl_settings/lv_conf.h` next to your `lvgl` folder, or it will not build.
-- **The first automatic tests** (`tests/`): every page and card drawn on a PC in light and dark mode, 55 scenes that press the real buttons, a memory-error checker, and the graphics memory measured as on the ESP32 (36% used at most). GitHub runs them on every push.
+- **The first automatic tests** (`tests/`): every page and card drawn on a PC in light and dark mode, 60 scenes that press the real buttons, a memory-error checker, and the graphics memory measured as on the ESP32 (36% used at most). GitHub runs them on every push.
 - **Upgrading:** a 3-way valve relay fitted? Switch "3-way valve relay fitted" on (Tuning, ADVANCED), or shots no longer let the pressure go.
 - Otherwise the code is V1.4.16 with the new version number. The build no longer leaves folder names from the PC inside the firmware file (tools/build_screen.sh).
 - **Checked on the real screen (Skorch, 2026-12-23):** V1.4.16 froze on leaving ADVANCED and opening Profiles, as the pictures predicted; V1.5.0 went through every page, the profile editor and the keyboard with no freeze. The new install test ran to its end.
-- **Not checked on the screen yet:** the water tank's cards, the flush card (V1.4.16) and the full-screen TURN THE BREW SWITCH OFF.
+- **Not checked on the screen yet:** the water tank's cards, the flush card (V1.4.16), the full-screen TURN THE BREW SWITCH OFF, the list of pressures and the lost contact message. The last three work on a simulated machine, with this program and the real machine firmware.
 
 ## V1.4.16 (2026-12-22) - flashed 2026-12-22
 

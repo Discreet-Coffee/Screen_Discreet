@@ -133,6 +133,8 @@ static bool pollValues() {
   d.tankSizeL        = set["tankLitres"] | 0.0f;
   d.scaleHold        = brewOn && strcmp(shotSt, "hold") == 0 && !d.maintAsk && !d.tankAsk;
   d.scaleWaiting     = doc["scaleWaiting"] | false;
+  d.shotRunning      = brewOn && !d.maintAsk && !d.tankAsk && !d.scaleWaiting && strcmp(shotSt, "idle") != 0 &&
+                       strcmp(shotSt, "weightReached") != 0 && strcmp(shotSt, "aborted") != 0;
   d.flushMode        = doc["flushMode"] | false;
   d.brewOn           = brewOn;
   d.weightStopOff    = brewOn && !d.scaleHold && d.weightSource > 0 && strcmp(doc["scaleTrust"] | "", "ignored") == 0;
@@ -695,6 +697,11 @@ static void pollInst() {
   s.temperatureC = doc["temperatureC"] | 0.0f;
   s.pumpPower    = doc["pumpPower"] | 0;
   s.stepBar      = doc["bars"][s.step] | 0.0f;
+  JsonArray held = doc["held"];
+  for (size_t i = 0; i < held.size() && i < INST_BARS_MAX; i++) {
+    s.bars[i].bar = doc["bars"][i] | 0.0f; s.bars[i].held = held[i] | 0.0f;
+    s.barCount++;
+  }
   for (JsonObject o : doc["temps"].as<JsonArray>()) {
     if (s.tempCount >= INST_TEMPS_MAX) break;
     auto& t = s.temps[s.tempCount++];

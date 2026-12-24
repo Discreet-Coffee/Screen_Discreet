@@ -59,6 +59,18 @@ void sceneSetup() { reset(); }
 
 static void openAdvanced() { tap("Tuning"); tap("ADVANCED"); }
 
+// a shot on the scale, 20 s in, as the machine last reported it
+static void midShot() {
+  data.brewOn = data.shotRunning = true; data.actime = 20; data.pressure = 8.9f; data.pumppower = 178; data.weight = 21.4f; data.scaleOn = true; data.weightSource = 2; data.targetweight = 36; data.weightoffset = 1;
+  run(1500);
+}
+// the install test's steps: the first `passed` pressures have held, and the temperatures are waiting
+static void instSteps(int passed) {
+  const float held[] = {3.1f, 4.1f, 5.2f, 6.0f, 7.1f, 8.0f, 9.0f, 10.1f}, c[] = {40, 60, 80, 90};
+  inst.barCount = 8; for (int i = 0; i < 8; i++) { inst.bars[i].bar = 3.0f + i; inst.bars[i].held = i < passed ? held[i] : 0; }
+  inst.tempCount = 4; for (int i = 0; i < 4; i++) inst.temps[i].c = c[i];
+}
+
 static void opvLog(const char* csv) {
   std::ifstream in(csv);
   std::string line;
@@ -133,6 +145,18 @@ const std::vector<Scene> kScenes = {
   {"heads_up_h9", [] { raise(alert(1, ALERT_HEADS_UP, 9, "H9", "Brew switch was on at start-up", "The pump is waiting, so it can't start by itself. Turn the brew switch off, then on when you are ready.")); run(200); picture("heads_up_h9"); }},
   {"good_news", [] { raise(alert(1, ALERT_GOOD_NEWS, 4, "", "Steam ready", "")); run(200); picture("good_news"); }},
   {"offline", [] { data.online = false; link = NET_NO_MACHINE; run(6000); picture("offline"); }},
+  // contact lost during a shot (Skorch, 2026-12-24): it says the shot carries on, and whether it stops by itself
+  {"lost_shot", [] { midShot(); data.online = false; link = NET_NO_MACHINE; run(8000); picture("lost_shot");
+     check(shows("LOST CONTACT.  The shot is still running and will stop by itself at 36 g."), "with a weight stop: it stops by itself");
+     check(!shows("Machine not found"), "no pop-up over a running shot");
+     link = NET_WIFI_DOWN; run(20000); check(shows("will stop by itself at 36 g.") && !shows("NO WI-FI") && !shows("CHANGE WI-FI"), "the same while the screen looks for the machine on another Wi-Fi");
+     run(65000); check(!shows("LOST CONTACT") && shows("NO WI-FI"), "90 s on, no shot can still be running: the usual message");
+     data.online = true; link = NET_ONLINE; data.brewOn = data.shotRunning = false; run(1000); check(!shows("LOST CONTACT") && !shows("NO WI-FI"), "gone when the machine answers"); }},
+  {"lost_shot_by_hand", [] { midShot(); data.weightStopOff = true; run(500); data.online = false; link = NET_NO_MACHINE; run(1000); picture("lost_shot_by_hand");
+     check(shows("LOST CONTACT.  The shot is still running. Switch it off by hand."), "no weight stop: it says to switch it off");
+     data.weightStopOff = false; data.flushMode = true; run(300); check(shows("The flush is still running. Switch it off by hand."), "a flush never stops by itself"); }},
+  {"lost_after_shot", [] { midShot(); data.shotRunning = false; run(500); data.online = false; link = NET_NO_MACHINE; run(6000);
+     check(!shows("LOST CONTACT") && shows("can't reach the coffee machine") && shows("Machine not found"), "a finished shot, the brew switch still on: the usual message"); }},
   {"no_wifi", [] { data.online = false; link = NET_NO_WIFI_SET; wifiSaved = false; run(1500); networks = {{"Home Wi-Fi", -48, false}, {"Discreet Coffee", -55, false}, {"Next door", -78, false}, {"Cafe guest", -83, true}}; run(1500); picture("no_wifi"); }},
 
   // ---- Controls, Tuning and the pages behind it ----
@@ -183,21 +207,28 @@ const std::vector<Scene> kScenes = {
   {"install_climbing", [] {
      openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; inst.brewSwitchOn = true; put(inst.phase, "climb"); put(inst.message, "Pump on, climbing to 7 bar"); inst.stepBar = 7; inst.pressureBar = 6.4f; inst.pumpPower = 162;
      for (int i = 0; i < 90; i++) instRows.push_back({(int16_t)(i * 2), (int16_t)(i * 0.72f)});
-     inst.tempCount = 4; const float c[] = {40, 60, 80, 90}; for (int i = 0; i < 4; i++) inst.temps[i].c = c[i];
-     run(300); picture("install_climbing"); }},
+     instSteps(4); run(300); picture("install_climbing"); check(shows("OK, held 6.0") && shows("CLIMBING...") && !shows("OK, held 7"), "each pressure on its own: passed once it has held (Skorch, 2026-12-24)");
+     put(inst.phase, "hold"); run(300); check(shows("HOLDING...") && !shows("OK, held 7"), "reaching it is not enough"); instSteps(5); put(inst.phase, "climb"); run(300); check(shows("OK, held 7.1"), "after the hold it passes"); }},
+  {"install_pressure_failed", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); put(inst.phase, "failed"); put(inst.pressure, "failed"); instSteps(0);
+     put(inst.message, "The pressure kept climbing after the pump was stopped, from 3.1 to 4.2 bar. Turn the brew switch off now, then check the dimmer and its wiring."); run(300); picture("install_pressure_failed"); }},
+  {"install_opv", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; put(inst.phase, "heat"); put(inst.pressure, "warning"); put(inst.valve, "ok"); put(inst.message, "Heating to 60 C"); instSteps(6); inst.temps[0].seconds = 14; inst.step = 1; inst.heatGraph = true; inst.temperatureC = 51;
+     put(inst.warning, "The pressure stops at 8.6 bar, so you probably have a 9 bar OPV. Please check it: Discreet works best with a 12 bar OPV."); for (int i = 0; i < 30; i++) instRows.push_back({(int16_t)i, (int16_t)(245 + i * 9)});
+     run(300); picture("install_opv"); check(shows("NOT REACHED") && shows("OK, held 8.0"), "a 9 bar OPV: the first pressure it could not reach"); }},
   {"install_switch_off", [] {
      openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; inst.brewSwitchOn = true; put(inst.phase, "switchOff"); put(inst.pressure, "ok"); put(inst.valve, "ok"); put(inst.message, "Pressure done. Now turn the brew switch off");
      run(300); picture("install_switch_off"); tap("STOP THE TEST"); check(sentHas("install stop"), "the full-screen card can stop the test"); run(300);
      inst.brewSwitchOn = false; put(inst.phase, "heat"); inst.heatGraph = true; run(300); picture("install_switch_off_gone"); }},
   {"install_heating", [] {
      openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; put(inst.phase, "heat"); put(inst.pressure, "ok"); put(inst.valve, "ok"); put(inst.message, "Heating to 90 C"); inst.heatGraph = true; inst.temperatureC = 84.2f;
-     inst.tempCount = 4; const float c[] = {40, 60, 80, 90}; const int s[] = {24, 41, 58, 0}; for (int i = 0; i < 4; i++) { inst.temps[i].c = c[i]; inst.temps[i].seconds = s[i]; }
+     instSteps(8); const int s[] = {24, 41, 58, 0}; for (int i = 0; i < 4; i++) inst.temps[i].seconds = s[i];
      inst.step = 3; for (int i = 0; i < 140; i++) instRows.push_back({(int16_t)i, (int16_t)(245 + i * 4.2f)});
-     run(300); picture("install_heating"); }},
+     run(300); picture("install_heating"); inst.step = 2; inst.temps[2].seconds = 0; run(300); picture("install_target_line"); }},   // the line is at 80 at once, with no new reading
   {"install_passed", [] {
      openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; put(inst.phase, "heat"); run(300); inst.running = false; put(inst.phase, "passed"); put(inst.pressure, "ok"); put(inst.valve, "ok"); put(inst.heater, "ok"); put(inst.message, "All tests passed"); run(300); picture("install_passed"); }},
   {"install_longest_message", [] {
-     openAdvanced(); tap("NEW INSTALL"); run(300); put(inst.phase, "failed");
+     openAdvanced(); tap("NEW INSTALL"); run(300); put(inst.phase, "failed"); put(inst.pressure, "ok"); put(inst.valve, "failed"); instSteps(0);
      put(inst.message, "The machine restarted when the 3-way valve clicked, because its power dipped. Check the power supply and its wiring, and that the valve relay has its own supply."); run(300); picture("install_longest_message"); }},
 
   // ---- profiles ----
