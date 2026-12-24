@@ -32,8 +32,8 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 - **The first automatic tests** (`tests/`): every page and card drawn on a PC in light and dark mode, 60 scenes that press the real buttons, a memory-error checker, and the graphics memory measured as on the ESP32 (36% used at most). GitHub runs them on every push.
 - **Upgrading:** a 3-way valve relay fitted? Switch "3-way valve relay fitted" on (Tuning, ADVANCED), or shots no longer let the pressure go.
 - Otherwise the code is V1.4.16 with the new version number. The build no longer leaves folder names from the PC inside the firmware file (tools/build_screen.sh).
-- **Checked on the real screen (Skorch, 2026-12-23):** V1.4.16 froze on leaving ADVANCED and opening Profiles, as the pictures predicted; V1.5.0 went through every page, the profile editor and the keyboard with no freeze. The new install test ran to its end.
-- **Not checked on the screen yet:** the water tank's cards, the flush card (V1.4.16), the full-screen TURN THE BREW SWITCH OFF, the list of pressures and the lost contact message. The last three work on a simulated machine, with this program and the real machine firmware.
+- **Checked on the real screen (Skorch, 2026-12-23):** V1.4.16 froze on leaving ADVANCED and opening Profiles, as the pictures predicted; V1.5.0 went through every page, the profile editor and the keyboard with no freeze. The new install test ran to its end. On 24 December the low water question stopped a shot, as it should.
+- **Not checked on the screen yet:** the flush card (V1.4.16), the full-screen TURN THE BREW SWITCH OFF, the list of pressures and the lost contact message. The last three work on a simulated machine, with this program and the real machine firmware.
 
 ## V1.4.16 (2026-12-22) - flashed 2026-12-22
 
