@@ -57,7 +57,7 @@ static bool playShot(const char* csv, float untilS, float startTempC = 93.0f) {
 
 void sceneSetup() { reset(); }
 
-static void openAdvanced() { tap("Tuning"); tap("ADVANCED"); }
+static void openAdvanced() { tap("Settings"); tap("ADVANCED"); }
 
 // a shot on the scale, 20 s in, as the machine last reported it
 static void midShot() {
@@ -159,11 +159,11 @@ const std::vector<Scene> kScenes = {
      check(!shows("LOST CONTACT") && shows("can't reach the coffee machine") && shows("Machine not found"), "a finished shot, the brew switch still on: the usual message"); }},
   {"no_wifi", [] { data.online = false; link = NET_NO_WIFI_SET; wifiSaved = false; run(1500); networks = {{"Home Wi-Fi", -48, false}, {"Discreet Coffee", -55, false}, {"Next door", -78, false}, {"Cafe guest", -83, true}}; run(1500); picture("no_wifi"); }},
 
-  // ---- Controls, Tuning and the pages behind it ----
+  // ---- Controls, Settings and the pages behind it ----
   {"controls", [] { tap("Controls"); picture("controls"); }},
   {"controls_profile", [] { put(data.profileName, "Lever 9 to 6"); tap("Controls"); picture("controls_profile"); }},
-  {"tuning", [] { tap("Tuning"); picture("tuning"); }},
-  {"pid", [] { tap("Tuning"); tap("PID"); picture("pid"); }},
+  {"settings", [] { tap("Settings"); picture("settings"); }},
+  {"pid", [] { tap("Settings"); tap("PID"); picture("pid"); }},
   {"advanced", [] { openAdvanced(); picture("advanced"); }},
   {"advanced_learning", [] { data.learnDone = false; data.learnShots = 3; openAdvanced(); picture("advanced_learning"); }},
 
@@ -237,7 +237,7 @@ const std::vector<Scene> kScenes = {
 
   // ---- everything in one go, as in a long day: every page and card opened once (the graphics memory) ----
   {"everything", [] {
-     tap("Controls"); run(200); tap("Tuning"); run(200); tap("PID"); run(200); openAdvanced(); run(200);
+     tap("Controls"); run(200); tap("Settings"); run(200); tap("PID"); run(200); openAdvanced(); run(200);
 #ifndef OLD_SCREEN
      tap("CONFIGURE TANK SIZE"); run(200); tap("CLOSE");
 #endif
@@ -249,7 +249,7 @@ const std::vector<Scene> kScenes = {
   // MACHINE WI-FI: which Wi-Fi the machine has, and never waiting for ever (Skorch, 2026-12-23)
   {"wifi_machine", [] {
      networks = {{"Home Wi-Fi", -48, false}, {"Upstairs", -61, false}, {"Discreet Coffee", -55, false}, {"Cafe guest", -83, true}}; data.wifiMode = 0; put(data.wifiHome, "Home Wi-Fi");
-     tap("Tuning"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(1500); check(shows("The machine is on Home Wi-Fi"), "SCREEN WI-FI says which Wi-Fi the machine is on"); picture("wifi_both_named");
+     tap("Settings"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(1500); check(shows("The machine is on Home Wi-Fi"), "SCREEN WI-FI says which Wi-Fi the machine is on"); picture("wifi_both_named");
      tap("MACHINE WI-FI"); run(1500); check(shows("The machine is on Home Wi-Fi") && shows("The screen uses Home Wi-Fi"), "so does MACHINE WI-FI"); picture("wifi_machine");
      mwStatus = MW_SENDING; tap("Cafe guest"); run(300); check(sentHas("machine wifi Cafe guest"), "the details are sent"); check(shows("Sending it to the machine"), "it says so");
      data.online = false; run(5000); check(shows("Looking for the machine"), "after a few seconds it says it is looking for the machine"); check(shows("can't see the machine"), "and that it can't see it");
@@ -257,11 +257,11 @@ const std::vector<Scene> kScenes = {
      data.online = true; mwStatus = MW_SENDING; tap("Cafe guest"); run(300); mwStatus = MW_SENT; data.wifiTryId = 1; data.wifiTryState = 1; put(data.wifiHome, "Cafe guest"); run(400); check(shows("The machine is joining Cafe guest"), "and it can be tried again"); picture("wifi_machine_joining"); }},
   {"wifi_machine_own", [] {
      networks = {{"Home Wi-Fi", -48, false}, {"Discreet Coffee", -55, false}}; data.wifiMode = 1; put(data.wifiReason, "cantJoin"); put(data.wifiHome, "Old router"); run(300); tap("OK");
-     tap("Tuning"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(800); check(shows("The machine can't join Old router"), "on its own Wi-Fi: which one it is looking for"); picture("wifi_machine_own"); }},
+     tap("Settings"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(800); check(shows("The machine can't join Old router"), "on its own Wi-Fi: which one it is looking for"); picture("wifi_machine_own"); }},
   {"wifi_long_names", [] {
      networks = {{"Home Wi-Fi", -48, false}}; data.wifiMode = 1; put(data.wifiReason, "cantJoin"); put(data.wifiHome, "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"); run(300); tap("OK");
-     tap("Tuning"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(800); picture("wifi_long_names"); }},
-  {"wifi", [] { networks = {{"Home Wi-Fi", -48, false}, {"Discreet Coffee", -55, false}, {"Next door", -78, false}, {"Cafe guest", -83, true}}; tap("Tuning"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(1500); picture("wifi"); tap("Next door"); run(400); picture("wifi_password"); }},
+     tap("Settings"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(800); picture("wifi_long_names"); }},
+  {"wifi", [] { networks = {{"Home Wi-Fi", -48, false}, {"Discreet Coffee", -55, false}, {"Next door", -78, false}, {"Cafe guest", -83, true}}; tap("Settings"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(1500); picture("wifi"); tap("Next door"); run(400); picture("wifi_password"); }},
   // ---- updating the screen ----
   {"update", [] { ui_ota_show(64, "Receiving update - do not power off"); picture("update"); }},
 };

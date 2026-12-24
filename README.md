@@ -15,9 +15,9 @@ Website: [discreetcoffee.co.uk](https://discreetcoffee.co.uk) · Join the Discor
 stop at 36 g. The pressure and weight are from a real shot. The pictures are drawn by the screen's own
 code (`tests/`), and the machine's web page has the same pages.*
 
-| Dark mode | Controls | Tuning |
+| Dark mode | Controls | Settings |
 | --- | --- | --- |
-| ![Dark mode](images/brew_dark.png) | ![Controls](images/controls.png) | ![Tuning](images/tuning.png) |
+| ![Dark mode](images/brew_dark.png) | ![Controls](images/controls.png) | ![Settings](images/settings.png) |
 
 | Advanced | Profiles | Building a profile |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ code (`tests/`), and the machine's web page has the same pages.*
 - **Controls:**
   - the Classic shot settings: brew temperature, pressure, pre-infusion, pre-infusion pressure, bloom and brew weight;
   - with a profile in use, everything except brew temperature is greyed out, because the profile sets it.
-- **Tuning:**
+- **Settings:**
   - the saved brew temperature, steam temperature and brew weight, dark mode and Wi-Fi;
   - **PID:** the heater's Kp, Ki and Kd, and PID only mode;
   - **Advanced:** the offsets and graph time, the 3-way valve relay switch, load cell calibration (tare it empty, put exactly 400 g on, wait, then calibrate), the OPV test, the size of the water tank, predicted weight, and NEW INSTALL, the test for a newly built machine.
@@ -97,17 +97,17 @@ shared as a zip: install them manually (the list above).
 4. Start the coffee machine. With no Wi-Fi set (machine V2.2.1 or later, SD card copied as it
    is), it runs its own network **Discreet Coffee** and the screen joins it by itself: the top
    bar says **Discreet AP**.
-5. Set the Wi-Fi for both: **Tuning → WI-FI → MACHINE WI-FI**, tap your network and type its
+5. Set the Wi-Fi for both: **Settings → WI-FI → MACHINE WI-FI**, tap your network and type its
    password. The machine joins it, and the screen saves the same network and moves too. If
    the password is wrong, nothing changes: try again.
 
 **No Wi-Fi? It still works.** A machine with no Wi-Fi set, or that can't join yours, runs
 Discreet Coffee, and the screen joins it by itself. If neither your Wi-Fi nor the machine's
 network is found, Wi-Fi setup opens. To put the screen on a different network from the
-machine: **Tuning → WI-FI** and tap a network (that sets the screen's own Wi-Fi only).
+machine: **Settings → WI-FI** and tap a network (that sets the screen's own Wi-Fi only).
 
 The file holds no Wi-Fi details: they are typed in on the screen and kept in its own memory.
-To change network later: **Tuning → WI-FI**, or tap the red "No Wi-Fi" banner.
+To change network later: **Settings → WI-FI**, or tap the red "No Wi-Fi" banner.
 
 **Updating later.** The simplest way is the same steps again with the new full flash file. The
 screen forgets its Wi-Fi, so choose it again afterwards. Update the machine at the same time.

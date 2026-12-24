@@ -14,7 +14,7 @@
 //   /api/profiles, /api/profile, /api/profiles/select     pressure profiles
 //   POST /api/calibrate, GET /api/calibration            load cell calibration
 //   POST /api/wifi      new Wi-Fi details for the machine (MACHINE WI-FI)
-//   GET/POST /api/opvcheck   the pressure sensor / OPV check (Tuning > OPV, machine V2.3.7)
+//   GET/POST /api/opvcheck   the pressure sensor / OPV check (Settings > OPV, machine V2.3.7)
 //   GET/POST /api/installtest   the new install test (Advanced > NEW INSTALL, machine V2.3.13)
 //   POST /api/predict   what the cup weighed after a predicted shot (machine V2.3.0)
 //   POST /api/tank      the water tank: refilled, how much is really left, continue or cancel a waiting shot (machine V2.4.0)

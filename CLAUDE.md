@@ -11,7 +11,7 @@ professional embedded developer, so explain things in plain English).
   `--libraries <workspace>/libraries/screen_libraries`, so only the screen's libraries are seen.
   A full build takes about 4 minutes (LVGL). Build with `--clean` before flashing.
 - Version: `SCREEN_VERSION` in `screen_discreet_version.h` (V1.x.y), shown with the machine's
-  version and memory readings at the bottom of Defaults and Tuning. Add 1 to the last number for
+  version and memory readings at the bottom of the Settings pages. Add 1 to the last number for
   every flashed build; never change the middle number without asking Skorch.
 - File names: every file in the sketch starts with `screen_discreet_` (except the `.ino`,
   which must match its folder), so they are never confused with the machine's files.
@@ -82,7 +82,7 @@ of `screen_discreet_ui.cpp`.
 ## Limits and calibration
 
 The setting limits come from the machine (`/api/limits`, read once it is found; the same
-values are built in as a fallback). Pages (Skorch, 2026-12-20, V1.4.9): the Tuning tab (called Defaults until V1.4.7) has brew temp,
+values are built in as a fallback). Pages (Skorch, 2026-12-20, V1.4.9): the Settings tab (called Defaults, then Tuning until 2026-12-24; the code still says tuning) has brew temp,
 steam temp, brew weight, SAVE; PID, ADVANCED, Wi-Fi, dark mode (V1.4.10). PID: Kp, Ki, Kd, SAVE; PID only, BACK.
 ADVANCED: temp offset, weight offset, graph time, SAVE; scale calibration (always 400 g), the OPV
 check (TEST OPV: a full-screen card, `opv_` code, `/api/opvcheck`, machine V2.3.8+), PREDICTED WEIGHT

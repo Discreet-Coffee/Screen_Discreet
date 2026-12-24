@@ -3,15 +3,15 @@
 //
 //  Pages:   BREW      live shot dashboard (pressure gauge, weight, temp, chart)
 //           CONTROLS  big +/- tiles for the brew settings
-//           TUNING    (the Defaults tab until V1.4.7) saved brew/steam temperature
+//           SETTINGS  (Defaults, then Tuning until 2026-12-24; still "tuning" in this code) saved brew/steam temperature
 //                     and brew weight, SAVE, scale calibration, the OPV check,
 //                     brew by weight, and PID, dark mode and Wi-Fi
 //           PID       PID and offsets (saved to the machine).
-//                     No tab of its own: opened from TUNING
+//                     No tab of its own: opened from SETTINGS
 //           PROFILES  the machine's pressure profiles: the list, a graph of the
 //                     chosen one, and Use / Edit / Copy / Delete
 //           EDITOR    one profile's settings and steps. No tab: opened from PROFILES
-//  The tabs along the top are Brew, Controls, Tuning and Profiles.
+//  The tabs along the top are Brew, Controls, Settings and Profiles.
 //
 //  All colours are in the block just below if you want to restyle it.
 // ============================================================================
@@ -149,7 +149,7 @@ static bool g_dark = UI_DARK;
 #define N_TABS     4
 enum { PAGE_BREW = 0, PAGE_CONTROLS = 1, PAGE_TUNING = 2, PAGE_PID = 3, PAGE_PROFILES = 4, PAGE_EDITOR = 5,
        PAGE_ADVANCED = 6 };
-// which page each tab opens (Tuning has no tab: it is opened from Defaults)
+// which page each tab opens (PID and Advanced have no tab: they are opened from Settings)
 static const int g_tabPage[N_TABS] = {PAGE_BREW, PAGE_CONTROLS, PAGE_TUNING, PAGE_PROFILES};
 
 // ------------------------------------------------------------- widgets -----
@@ -182,14 +182,14 @@ static lv_obj_t *g_ctlBtn[N_CTL][2];
 static lv_obj_t *g_ctlProfCard = NULL, *g_ctlProfName = NULL;   // slot 8: "Profile in use"
 static lv_obj_t *g_lblMode, *g_btnBrew2, *g_btnSteam2, *g_btnProf2;
 
-// Config pages (Defaults + Tuning share one working copy and one Save)
+// Config pages (Settings, PID and Advanced share one working copy and one Save)
 enum { F_KP, F_KI, F_KD, F_OFFSET, F_WOFFSET, F_SETPOINT, F_STEAM, F_TWEIGHT, N_FIELDS };
 static lv_obj_t *g_fVal[N_FIELDS];        // value label of each tile (NULL until its page is built)
 static lv_obj_t *g_fArc[N_FIELDS];        // ring of each tile
-static lv_obj_t *g_sw;                    // PID only switch (Tuning page)
-static lv_obj_t *g_swPredict = NULL;      // the learning switch (Tuning > ADVANCED, PREDICTED WEIGHT)
+static lv_obj_t *g_sw;                    // PID only switch (PID page)
+static lv_obj_t *g_swPredict = NULL;      // the learning switch (Settings > ADVANCED, PREDICTED WEIGHT)
 static void pw_show_switches();           // both predicted weight switches, from the machine's config
-// the config pages (Tuning, PID, Advanced) share one working copy and one Save: [0] Tuning, [1] PID, [2] Advanced
+// the config pages (Settings, PID, Advanced) share one working copy and one Save: [0] Settings, [1] PID, [2] Advanced
 #define N_CFG_PAGES 3
 static lv_obj_t *g_lblInfoBar[N_CFG_PAGES];  // info line
 static lv_obj_t *g_btnSave[N_CFG_PAGES], *g_lblSave[N_CFG_PAGES], *g_lblSaveState[N_CFG_PAGES];
@@ -220,9 +220,9 @@ static bool     g_dimmed = false;
 // Forward declarations for builders
 static void build_brew_page(lv_obj_t *page);
 static void build_controls_page(lv_obj_t *page);
-static void build_tuning_page(lv_obj_t *page);   // the Tuning tab (was Defaults)
-static void build_pid_page(lv_obj_t *page);      // opened from Tuning, PID
-static void build_advanced_page(lv_obj_t *page); // opened from Tuning, ADVANCED
+static void build_tuning_page(lv_obj_t *page);   // the Settings tab
+static void build_pid_page(lv_obj_t *page);      // opened from Settings, PID
+static void build_advanced_page(lv_obj_t *page); // opened from Settings, ADVANCED
 static void predict_tick(const MachineData &d, bool online);   // the cup weight pop-up
 static void opv_tick();                                         // the OPV check card
 static void pwc_tick();                                         // the predicted weight calibration card
@@ -526,7 +526,7 @@ static void show_page(int idx) {
     if (i == idx) lv_obj_clear_flag(g_pages[i], LV_OBJ_FLAG_HIDDEN);
     else          lv_obj_add_flag(g_pages[i], LV_OBJ_FLAG_HIDDEN);
   }
-  // the tab for this page is lit; PID and Advanced light Tuning, the page they are opened from
+  // the tab for this page is lit; PID and Advanced light Settings, the page they are opened from
   const int tabPage = (idx == PAGE_PID || idx == PAGE_ADVANCED) ? PAGE_TUNING : (idx == PAGE_EDITOR) ? PAGE_PROFILES : idx;
   for (int i = 0; i < N_TABS; i++) {
     bool on = (g_tabPage[i] == tabPage);
@@ -576,7 +576,7 @@ static void build_topbar() {
   lv_obj_t *t = mk_label(bar, "Discreet Coffee", FONT_M, C_TEXT);
   lv_obj_set_pos(t, 84, 20);
 
-  const char *names[N_TABS] = {"Brew", "Controls", "Tuning", "Profiles"};
+  const char *names[N_TABS] = {"Brew", "Controls", "Settings", "Profiles"};
   for (int i = 0; i < N_TABS; i++) {
     g_tabs[i] = mk_btn(bar, names[i], 280 + i * 142, 8, 134, 48, C_BTN, C_TEXT, FONT_M,
                        tab_cb, (void *)(intptr_t)g_tabPage[i]);
@@ -856,10 +856,10 @@ static void graph_cb(lv_event_t *e) {
   g_graphSaveAt = lv_tick_get();
 }
 
-// Tile on the Tuning page: how many seconds of history the graph shows (bigger = slower scroll)
+// Tile on the Settings page: how many seconds of history the graph shows (bigger = slower scroll)
 static void mk_graph_tile(lv_obj_t *page, int slot);
 
-// ------------------------------------------ Defaults + Tuning pages ------
+// ------------------------------------------ Settings, PID and Advanced pages ------
 // Eight saved settings, edited on two pages. Save writes all eight at once.
 struct FieldInfo {
   const char *title;
@@ -1014,7 +1014,7 @@ static void mk_field_tile(lv_obj_t *page, int f, int slot) {
   mk_btn(c, LV_SYMBOL_PLUS, 128, 172, 100, 54, C_BLUE, C_WHITE, FONT_L, field_cb, &g_fspec[f][1]);
 }
 
-// "Save etc." tile: Save, Revert and a status line. which: 0 Tuning, 1 PID, 2 Advanced
+// "Save etc." tile: Save, Revert and a status line. which: 0 Settings, 1 PID, 2 Advanced
 static void mk_save_card(lv_obj_t *page, int slot, int which) {
   int x, y;
   slot_pos(slot, &x, &y);
@@ -1068,7 +1068,7 @@ static void wifi_btn_cb(lv_event_t *e) {
   if (lv_event_get_code(e) == LV_EVENT_CLICKED) wifi_open();
 }
 
-// "Dark mode" tile on the Tuning page (a screen setting, kept on the screen).
+// "Dark mode" tile on the Settings page (a screen setting, kept on the screen).
 static void mk_dark_card(lv_obj_t *page, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
@@ -1104,7 +1104,7 @@ static void mk_nav_card(lv_obj_t *page, int slot, const char *title, const char 
   mk_btn(c, btn, 14, 144, 214, 80, bg, fg, FONT_M, open_page_cb, (void *)(intptr_t)target);
 }
 
-// "Wi-Fi" tile on the Tuning page: the Wi-Fi setup screen.
+// "Wi-Fi" tile on the Settings page: the Wi-Fi setup screen.
 static void mk_wifi_card(lv_obj_t *page, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
@@ -1117,7 +1117,7 @@ static void mk_wifi_card(lv_obj_t *page, int slot) {
   mk_btn(c, LV_SYMBOL_WIFI "  WI-FI", 14, 144, 214, 80, C_BLUE, C_WHITE, FONT_M, wifi_btn_cb, NULL);
 }
 
-// BACK: slot 8 of every page opened from Tuning.
+// BACK: slot 8 of every page opened from Settings.
 // On Advanced it also has NEW INSTALL, the test for a newly built machine (Skorch, V1.4.14).
 static void inst_open_cb(lv_event_t *e) {
   if (lv_event_get_code(e) == LV_EVENT_CLICKED) inst_open();
@@ -1130,7 +1130,7 @@ static void mk_back_card(lv_obj_t *page, int slot, bool install = false) {
   lv_obj_t *t = mk_label(c, install ? "NEW MACHINE / BACK" : "BACK", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
   if (install) mk_btn(c, "NEW INSTALL", 14, 48, 214, 80, C_BLUE, C_WHITE, FONT_M, inst_open_cb, NULL);
-  mk_btn(c, LV_SYMBOL_LEFT "  TUNING", 14, 144, 214, 80, C_BTN, C_TEXT, FONT_M, open_page_cb, (void *)(intptr_t)PAGE_TUNING);
+  mk_btn(c, LV_SYMBOL_LEFT "  SETTINGS", 14, 144, 214, 80, C_BTN, C_TEXT, FONT_M, open_page_cb, (void *)(intptr_t)PAGE_TUNING);
 }
 
 // "Scale calibration" (load cell): tare the empty scale, put 400 g on, calibrate.
@@ -1143,7 +1143,7 @@ static bool      g_relayOn = true;           // the 3-way valve relay is fitted 
 static lv_obj_t *mk_small_switch(lv_obj_t *c, int x, int y, lv_event_cb_t cb);
 static void note_show(const char *title, const char *text);
 static const char *NEEDS_RELAY = "This needs the relay for the 3-way valve. If yours is fitted, switch it on first: "
-                                 "Tuning, ADVANCED, the 3-WAY VALVE / LOAD CELL tile.";
+                                 "Settings, ADVANCED, the 3-WAY VALVE / LOAD CELL tile.";
 static bool      g_calWatching = false;
 static uint32_t  g_calTappedAt = 0;
 
@@ -1609,7 +1609,7 @@ static void pw_warn_build() {
   mk_btn(b, "OK", 24, 452, 752, 68, C_GREEN, C_WHITE, FONT_L, pw_warn_ok_cb, NULL);
 }
 
-// TUNING:   Brew Temp   - Steam Temp    - Brew Weight    - Machine config (Save)
+// SETTINGS: Brew Temp   - Steam Temp    - Brew Weight    - Machine config (Save)
 //           PID >       - ADVANCED >    - Wi-Fi          - Dark mode
 static void build_tuning_page(lv_obj_t *page) {
   mk_field_tile(page, F_SETPOINT, 0);
@@ -3534,7 +3534,7 @@ static void wifi_machine_tick(const MachineData &d, bool online) {
     if (strcmp(d.wifiReason, "notSet") == 0) {
       title = "Machine's own Wi-Fi";
       advice = "No Wi-Fi is set up, so the machine runs its own network, Discreet Coffee. Its password is the public default. "
-               "To join your Wi-Fi: Tuning, WI-FI, then MACHINE WI-FI.";
+               "To join your Wi-Fi: Settings, WI-FI, then MACHINE WI-FI.";
     } else if (strcmp(d.wifiReason, "dropped") == 0) {
       title = "Your Wi-Fi dropped";
       advice = "So the machine started its own network, Discreet Coffee. Its password is the public default. "
@@ -4355,7 +4355,7 @@ static void inst_build() {
   lv_obj_t *r = mk_card(g_instRelayOv, 162, 70, 700, 460);
   inst_wrap(r, "3-WAY VALVE CONTROL IS OFF", 24, 20, 652, FONT_M, C_AMBER);
   inst_wrap(r, "Have you fitted the relay for the 3-way valve? If so, turn it on, so the test can check it and let the pressure out.\n\n"
-               "If not, you can still run the test, but it can't check the valve. You can change this later in Tuning, ADVANCED, 3-WAY VALVE / LOAD CELL.",
+               "If not, you can still run the test, but it can't check the valve. You can change this later in Settings, ADVANCED, 3-WAY VALVE / LOAD CELL.",
             24, 62, 652, FONT_S, C_TEXT);
   mk_btn(r, "IT'S FITTED: TURN ON", 24, 206, 652, 74, C_GREEN, C_WHITE, FONT_M, inst_btn_cb, (void *)(intptr_t)3);
   mk_btn(r, "NOT FITTED: CONTINUE", 24, 292, 652, 74, C_BTN, C_TEXT, FONT_M, inst_btn_cb, (void *)(intptr_t)4);
@@ -4670,7 +4670,7 @@ static void pwc_tick() {
   else b[0] = 0;
   set_text(g_pwcFit, b);
   set_fg(g_pwcFit, s.withCup && s.rmsNowG <= 5.0f ? C_GREEN : C_TEXT);
-  int n = snprintf(b, sizeof(b), "Predicted weight %s, learning %s (Tuning > ADVANCED).\nNumbers: %s. %.1f g never reaches the cup",
+  int n = snprintf(b, sizeof(b), "Predicted weight %s, learning %s (Settings > ADVANCED).\nNumbers: %s. %.1f g never reaches the cup",
                    s.on ? "on" : "off", s.logOn ? "on" : "off", s.builtIn ? "built in" : "your own", (double)s.retainG);
   if (s.highLossGPerS > 0) snprintf(b + n, sizeof(b) - n, ", + %.2f g/s above 7 bar.", (double)s.highLossGPerS);   // (machines before V2.4.0)
   else                     snprintf(b + n, sizeof(b) - n, ".");
