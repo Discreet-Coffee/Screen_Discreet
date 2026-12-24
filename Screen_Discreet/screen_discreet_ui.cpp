@@ -1706,6 +1706,28 @@ static void centre_temp_lines(float setC) {
   g_tempCentre = setC;
 }
 
+// The weight to draw, or no point. When the brew switch goes on the scale still reads the cup (257 g) until it has been zeroed, and
+// that drew a green line from the bottom of the graph to the top (Skorch, 2026-12-24). So the line starts at 0 with the pump, once the
+// scale has been zeroed for the shot, and only goes where coffee can take it: 8 g a second (the machine's own limit) and 4 g for the
+// scale itself. Anything else (a knock, a cup that slides off or is lifted) leaves a gap: a jump is never drawn. A flush, or a scale
+// that was not zeroed, draws no weight at all.
+enum { WL_WAIT, WL_DRAW, WL_NEVER };
+static int      g_weightLine = WL_WAIT;       // back to WL_WAIT when the brew switch goes on
+static float    g_weightDrawn = 0;            // the last weight drawn, and when
+static uint32_t g_weightDrawnAt = 0;
+static lv_coord_t weight_point(const MachineData &d) {
+  if (g_weightLine == WL_WAIT && d.shotRunning) {                    // weightStopOff: the machine does not trust the scale
+    g_weightLine = d.flushMode || d.weightStopOff ? WL_NEVER : WL_DRAW;
+    g_weightDrawn = 0;
+    g_weightDrawnAt = lv_tick_get() - 1000u * (uint32_t)d.actime;    // when the pump started
+  }
+  const float most = 4.0f + 8.0f * (float)lv_tick_elaps(g_weightDrawnAt) / 1000.0f;
+  if (g_weightLine != WL_DRAW || d.weight < -3.0f || fabsf(d.weight - g_weightDrawn) > most) return LV_CHART_POINT_NONE;
+  g_weightDrawn = d.weight;
+  g_weightDrawnAt = lv_tick_get();
+  return (lv_coord_t)(d.weight > 0 ? d.weight * 10.0f : 0);
+}
+
 static void push_chart(const MachineData &d, bool shot) {
   if (shot) {
     // weight: 0 at the bottom, the target weight at the top (60 g with no weight stop)
@@ -1714,7 +1736,7 @@ static void push_chart(const MachineData &d, bool shot) {
 
     lv_chart_set_next_value(g_chart, g_serP, (lv_coord_t)(d.pressure * 10.0f));
     if (d.scaleOn) {
-      lv_chart_set_next_value(g_chart, g_serW, (lv_coord_t)(d.weight * 10.0f));
+      lv_chart_set_next_value(g_chart, g_serW, weight_point(d));
       // no target yet (0 on the shot's first reading): no point, or the line jumps up from 0 g
       lv_chart_set_next_value(g_chart, g_serT, d.targetweight > 0 ? (lv_coord_t)(d.targetweight * 10.0f) : LV_CHART_POINT_NONE);
     } else {
@@ -3243,7 +3265,7 @@ static void ui_tick(lv_timer_t *t) {
   if (online) {
     update_brew(d, shotActive);
     if (g_pageBuilt[1]) update_controls(d);
-    if (shotActive && !g_wasShot) { clear_chart(); g_graphFrozen = false; }   // brew switch on: empty pressure and weight lines
+    if (shotActive && !g_wasShot) { clear_chart(); g_graphFrozen = false; g_weightLine = WL_WAIT; }   // brew switch on: empty pressure and weight lines
     if (!shotActive && g_wasShot) g_graphFrozen = true;                     // brew switch off: the shot stays on the graph
     if (lv_tick_elaps(g_lastChartPush) >= CHART_SAMPLE_MS) {   // fixed rate, so the setting is in real seconds
       g_lastChartPush = lv_tick_get();

@@ -42,7 +42,7 @@ static bool playShot(const char* csv, float untilS, float startTempC = 90.0f) {
     std::stringstream ss(line); std::string v; std::vector<float> n;
     while (std::getline(ss, v, ',')) n.push_back(strtof(v.c_str(), nullptr));
     if (n.size() < 6 || n[0] > untilS) break;
-    if (!any) { data.brewOn = true; any = true; }
+    if (!any) { data.brewOn = data.shotRunning = true; any = true; }
     data.actime = (int)n[0];
     data.pumppower = (int)n[1];
     data.pressure = n[2];
@@ -64,6 +64,22 @@ static void midShot() {
   data.brewOn = data.shotRunning = true; data.actime = 20; data.pressure = 8.9f; data.pumppower = 178; data.weight = 21.4f; data.scaleOn = true; data.weightSource = 2; data.targetweight = 36; data.weightoffset = 1;
   run(1500);
 }
+// the points of the weight line on the Brew page's graph, left to right, in tenths of a gram
+static std::vector<int> weightLine() {
+  std::vector<int> out;
+  std::function<void(lv_obj_t*)> look = [&](lv_obj_t* o) {
+    if (lv_obj_check_type(o, &lv_chart_class))
+      for (lv_chart_series_t* s = lv_chart_get_series_next(o, nullptr); s; s = lv_chart_get_series_next(o, s)) {
+        if (s->color.full != lv_color_hex(0x43A047).full) continue;
+        const int n = lv_chart_get_point_count(o), start = lv_chart_get_x_start_point(o, s); const lv_coord_t* y = lv_chart_get_y_array(o, s);
+        for (int i = 0; i < n; i++) if (y[(start + i) % n] != LV_CHART_POINT_NONE) out.push_back(y[(start + i) % n]);
+      }
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(o); i++) look(lv_obj_get_child(o, i));
+  };
+  look(lv_scr_act());
+  return out;
+}
+static bool noJumps(const std::vector<int>& w, int most) { for (size_t i = 1; i < w.size(); i++) if (abs(w[i] - w[i - 1]) > most) return false; return !w.empty() && w[0] <= 30; }
 // the install test's steps: the first `passed` pressures have held, and the temperatures are waiting
 static void instSteps(int passed) {
   const float held[] = {3.1f, 4.1f, 5.2f, 6.0f, 7.1f, 8.0f, 9.0f, 10.1f}, c[] = {40, 60, 80, 90};
@@ -89,14 +105,14 @@ const std::vector<Scene> kScenes = {
 #ifndef OLD_SCREEN
   {"brew_idle_no_tank", [] { data.tankOn = false; data.tankSizeL = 0; picture("brew_idle_no_tank"); }},
 #endif
-  {"brew_shot", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 24); picture("brew_shot"); }},
+  {"brew_shot", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 24); picture("brew_shot"); check(weightLine().size() > 30 && noJumps(weightLine(), 40), "a real shot: the weight line is drawn"); }},
   {"readme_brew", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 31); picture("readme_brew"); }},   // the README's picture
-  {"brew_shot_end", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 60); data.brewOn = false; data.pressure = 0; picture("brew_shot_end"); }},
+  {"brew_shot_end", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 60); data.brewOn = data.shotRunning = false; data.pressure = 0; picture("brew_shot_end"); }},
   {"brew_profile_shot", [] {
      put(data.profileName, "Lever 9 to 6"); data.profileSteps = 4;
      playShot(SHOT_LOGS "/shotlog_9.csv", 20);
      data.profileStep = 3; data.profileTargetBar = 8.4f; picture("brew_profile_shot"); }},
-  {"brew_predicted", [] { data.weightSource = 3; playShot(SHOT_LOGS "/shotlog_13.csv", 18); picture("brew_predicted"); }},
+  {"brew_predicted", [] { data.weightSource = 3; playShot(SHOT_LOGS "/shotlog_13.csv", 18); picture("brew_predicted"); check(weightLine().size() > 20 && noJumps(weightLine(), 40), "predicted weight: the weight line is drawn"); }},
 #ifndef OLD_SCREEN
   {"brew_pid_only", [] { data.pidOnly = true; data.tankOn = false; data.pumppower = 255; picture("brew_pid_only"); }},
 #endif
@@ -145,6 +161,22 @@ const std::vector<Scene> kScenes = {
   {"heads_up_h9", [] { raise(alert(1, ALERT_HEADS_UP, 9, "H9", "Brew switch was on at start-up", "The pump is waiting, so it can't start by itself. Turn the brew switch off, then on when you are ready.")); run(200); picture("heads_up_h9"); }},
   {"good_news", [] { raise(alert(1, ALERT_GOOD_NEWS, 4, "", "Steam ready", "")); run(200); picture("good_news"); }},
   {"offline", [] { data.online = false; link = NET_NO_MACHINE; run(6000); picture("offline"); }},
+  // the weight line (Skorch, 2026-12-24): real readings, where the cup weighs 257.6 g until the scale is zeroed. It drew a line to the top.
+  {"weight_line", [] {
+     data.weightSource = 2; data.targetweight = 36; data.weight = 257.6f; data.pressure = 0; run(2000);
+     data.brewOn = data.shotRunning = data.scaleHold = true; run(900); data.weight = 0.02f; run(900); data.scaleHold = false;
+     const float g[] = {0.05f, 0.02f, 0.06f, 0.33f, 2.55f, 5.13f, 8.12f, 11.8f, 15.7f, 21.3f, 25.3f, 30.8f, 35.6f};
+     for (int s = 0; s <= 12; s++) { data.actime = s; data.weight = g[s]; data.pressure = s < 8 ? 3 : 8.8f; run(1000); }
+     data.shotRunning = false; data.pressure = 0; for (float w : {39.1f, 42.5f, 44.0f}) { data.weight = w; run(700); } picture("weight_line");
+     std::vector<int> w = weightLine(); check(noJumps(w, 70) && w.size() > 20 && w.back() == 440, "the weight line starts at 0 and follows the coffee, with no line from the cup's weight");
+     data.brewOn = false; run(500); data.weight = 257.6f; data.actime = 0; data.brewOn = data.shotRunning = data.flushMode = true; data.weightStopOff = true; run(3000); data.actime = 40; run(1500);
+     check(weightLine().empty(), "a flush with the cup on: no weight line"); }},
+  {"weight_line_cup_slides", [] {
+     data.weightSource = 2; data.brewOn = data.shotRunning = data.scaleHold = true; data.weight = 120; run(700); data.weight = 0; run(600); data.scaleHold = false;
+     for (int s = 0; s <= 15; s++) { data.actime = s; data.weight = s < 8 ? 0 : (s - 7) * 1.6f; run(600); }
+     data.actime = 16; data.weight = -15.6f; data.weightStopOff = true; run(1500); data.weight = 300; run(600); data.actime = 18; data.weight = 18.1f; run(1500);
+     data.weight = 70; run(1000); data.weight = 21; run(1500); picture("weight_line_cup_slides");
+     check(noJumps(weightLine(), 60) && weightLine().back() == 210, "the cup slides off, comes back and is knocked: gaps, not lines to the bottom or the top"); }},
   // contact lost during a shot (Skorch, 2026-12-24): it says the shot carries on, and whether it stops by itself
   {"lost_shot", [] { midShot(); data.online = false; link = NET_NO_MACHINE; run(8000); picture("lost_shot");
      check(shows("LOST CONTACT.  The shot is still running and will stop by itself at 36 g."), "with a weight stop: it stops by itself");
