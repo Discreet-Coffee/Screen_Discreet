@@ -30,7 +30,7 @@
 
 // ---- Look ----
 #define UI_DARK              0             // the colours until a choice is saved: 0 = light, 1 = dark
-                                           // (the Dark mode switch on the Defaults page saves a choice)
+                                           // (the Dark mode switch on the Settings page saves a choice)
 
 // ---- Behaviour ----
 #define CHART_SAMPLE_MS      500           // graph takes one reading every 0.5 s (2 per second)

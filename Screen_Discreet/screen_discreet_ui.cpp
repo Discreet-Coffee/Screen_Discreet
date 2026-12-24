@@ -44,7 +44,7 @@ LV_IMG_DECLARE(logo);
 
 
 // ------------------------------------------------------------- palette -----
-// Light or dark: chosen with the Dark mode switch on the Defaults page and kept
+// Light or dark: chosen with the Dark mode switch on the Settings page and kept
 // by the screen (Preferences "darkMode"; UI_DARK until a choice is saved). It is
 // read once at start-up, before anything is drawn, so a change restarts the screen.
 // The same colours as the machine's web page (its app.css).
@@ -1043,7 +1043,7 @@ static void mk_graph_tile(lv_obj_t *page, int slot) {
   graph_refresh_label();
 }
 
-// "Dark mode" tile on the Defaults page: saves the choice on the screen (not the
+// "Dark mode" tile on the Settings page: saves the choice on the screen (not the
 // machine) and restarts the screen to draw everything in the new colours.
 static lv_obj_t *g_darkNote = NULL;
 

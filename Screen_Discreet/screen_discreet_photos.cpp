@@ -431,7 +431,7 @@ void photos_tick(bool online) {
   }
 }
 
-// One line for the Defaults page: what the photo frame is doing, and why not
+// For finding a fault, not shown anywhere (V1.4.6): what the photo frame is doing, and why not
 void photos_status(char *out, size_t n) {
   const uint32_t now = millis();
   const unsigned long idleS = lv_disp_get_inactive_time(NULL) / 1000;

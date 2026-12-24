@@ -102,8 +102,7 @@ message with OK. V1.4.15: the card's status (`g_instStatus`) is under START. The
 
 ## Open work
 
-Skorch will check the screen against
-`docs/machine_test_checklist.html` in the machine repo (sections P and S).
+In the machine repo's `TODO.md`, which lists both projects' open points.
 
 ## The machine's own Wi-Fi (V1.3.0, needs machine V2.2.0)
 

@@ -13,6 +13,6 @@
 #include <stddef.h>
 
 void photos_tick(bool online);   // from the UI timer (LVGL lock held): starts and runs the frame
-void photos_status(char *out, size_t n);  // one line for the Defaults page: what the frame is doing
+void photos_status(char *out, size_t n);  // for finding a fault, not shown anywhere: what the frame is doing
 int  photos_starts_in_s();       // for the "Machine not found" pop-up: seconds to go, -1 if they won't start
 void photos_hold(bool hold);     // true while a firmware update shows: the frame stops and waits
