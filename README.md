@@ -1,6 +1,6 @@
 # Discreet Screen
 
-> **Latest release: V1.5.0 (22 Dec 2026),** for machine firmware [V2.4.0](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.4.0). Update both together. What has not been checked yet is in the [release notes](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest). Please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
+> **Latest release: V1.5.0 (24 Dec 2026),** for machine firmware [V2.4.0](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.4.0). Update both together. What has not been checked yet is in the [release notes](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest). Please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
 
 The touchscreen for **Discreet**, a free espresso machine controller. It runs on a
 **Waveshare ESP32-S3 Touch LCD 7B** (7 inch, 1024 x 600) and talks to the machine
@@ -54,7 +54,8 @@ code (`tests/`), and the machine's web page has the same pages.*
   - The machine checks every profile and the screen shows its reason if one is refused.
 
 The screen reads its setting limits from the machine, so it never offers a value the
-machine would refuse. Errors and warnings from the machine pop up on any page.
+machine would refuse. Errors and warnings from the machine pop up on any page. If the
+screen loses the machine during a shot, a bar says that the shot is still running, and whether it will stop by itself.
 
 **Photo frame.** Put JPEG photos in the root of an SD card (FAT32) in the screen. When the machine
 has been off for a minute, and nobody has touched the screen for a minute, it shows them for
@@ -63,8 +64,8 @@ has been off for a minute, and nobody has touched the screen for a minute, it sh
 ## What you need
 
 - A Waveshare ESP32-S3 Touch LCD 7B
-- A Discreet machine running **Discreet V2** firmware, on the same Wi-Fi network
-  (the screen uses V2's `/api/...` addresses, and shows its error pop-ups)
+- A Discreet machine running **V2.4.0** firmware, on the same Wi-Fi network. Update the two together:
+  with an older machine, the new pages have nothing to talk to
 - The Arduino IDE with Waveshare's **ESP32 XIP board package, version 3.1.1**
   (the board appears as "Waveshare ESP32S3 XIP")
 - The screen libraries. You will need to install them manually:

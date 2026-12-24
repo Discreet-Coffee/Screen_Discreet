@@ -9,7 +9,7 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
-## V1.5.0 (2026-12-23) - public release
+## V1.5.0 (2026-12-24) - public release
 
 **Everything since the last public release, V1.3.3 (10 December).** For machine V2.4.0: update both together. The detail is in the entries below.
 

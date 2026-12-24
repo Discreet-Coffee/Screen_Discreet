@@ -32,7 +32,7 @@ static void raise(const AlertInfo& a) {
 }
 
 // a real logged shot, as the machine would report it
-static bool playShot(const char* csv, float untilS, float startTempC = 93.0f) {
+static bool playShot(const char* csv, float untilS, float startTempC = 90.0f) {
   std::ifstream in(csv);
   std::string line;
   const uint32_t t0 = millis();
@@ -85,7 +85,7 @@ static const char* kForgotten = "Brew switch not turned on: the test has been re
 
 const std::vector<Scene> kScenes = {
   // ---- the Brew page ----
-  {"brew_idle", [] { data.temp = 93; data.weight = -0.04f; picture("brew_idle"); check(shows("0.0 g") && !shows("-0.0"), "an empty scale reads 0.0, not -0.0"); }},
+  {"brew_idle", [] { data.temp = 90; data.weight = -0.04f; picture("brew_idle"); check(shows("0.0 g") && !shows("-0.0"), "an empty scale reads 0.0, not -0.0"); }},
 #ifndef OLD_SCREEN
   {"brew_idle_no_tank", [] { data.tankOn = false; data.tankSizeL = 0; picture("brew_idle_no_tank"); }},
 #endif
@@ -164,7 +164,7 @@ const std::vector<Scene> kScenes = {
   {"controls_profile", [] { put(data.profileName, "Lever 9 to 6"); tap("Controls"); picture("controls_profile"); }},
   {"settings", [] { tap("Settings"); picture("settings"); }},
   {"pid", [] { tap("Settings"); tap("PID"); picture("pid"); }},
-  {"advanced", [] { openAdvanced(); picture("advanced"); }},
+  {"advanced", [] { data.predictOnNow = data.learning = data.learnDone = false; data.learnShots = 0; config.predictOn = config.logShots = false; config.version++; run(100); openAdvanced(); run(300); picture("advanced"); }},   // as on a new machine
   {"advanced_learning", [] { data.learnDone = false; data.learnShots = 3; openAdvanced(); picture("advanced_learning"); }},
 
 #ifndef OLD_SCREEN

@@ -13,7 +13,7 @@ body:
     id: screen
     attributes:
       label: Touchscreen version
-      description: The line at the bottom of the screen's Tuning page, "Screen V1.5.0 ... Machine V2.4.0"
+      description: The line at the bottom of the screen's Settings page, "Screen V1.5.0 ... Machine V2.4.0"
       placeholder: V1.5.0
     validations:
       required: true
@@ -42,12 +42,12 @@ body:
     id: restart
     attributes:
       label: Last restart of the machine (if it matters)
-      description: Under the version at the bottom of the machine's web page, Tuning tab, "Last restart:"
+      description: Under the version at the bottom of the machine's web page, Settings tab, "Last restart:"
   - type: input
     id: beeps
     attributes:
-      label: Beep code or error shown
-      description: For example "2 long, 3 short" or E3. Leave empty if none.
+      label: Error or message shown
+      description: The code on the touchscreen, for example E3 or H1. Leave empty if none.
   - type: dropdown
     id: scale
     attributes:

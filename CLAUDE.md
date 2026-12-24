@@ -53,7 +53,7 @@ This project is separate from the machine firmware (`../Discreet_V2.0/`, its own
 - The screen talks to the machine only through the machine's standard `/api/...` addresses
   (since 2026-12-02): `/api/status`, `/api/alerts`, `/api/adjust`, `/api/command` and
   `/api/config` (see `screen_discreet_net.h`), and since V1.3.1 `/api/wifi`: MACHINE WI-FI
-  (Defaults > WI-FI) sends the machine new Wi-Fi details (Skorch's decision, 2026-12-09). It
+  (Settings > WI-FI) sends the machine new Wi-Fi details (Skorch's decision, 2026-12-09). It
   never reads the machine's Wi-Fi details back.
 
 ## Licence
@@ -65,7 +65,7 @@ library or code under the GPL: it could not be shared under these terms. New lib
 
 Since V1.2.0 there are no Wi-Fi details in the code: they are chosen on the touchscreen (the
 Wi-Fi setup screen, the "Wi-Fi setup" section of `screen_discreet_ui.cpp`; it opens by itself
-when none are saved, and from Defaults > WI-FI, the No Wi-Fi banner and pop-up) and kept in
+when none are saved, and from Settings > WI-FI, the No Wi-Fi banner and pop-up) and kept in
 Preferences ("discreet": wifiSsid, wifiPass), saved only once they have joined. A screen
 updated from an older version reuses the network the Wi-Fi chip remembers. So the firmware
 file can be published (full flash image on the GitHub Release). Still check any .bin for a

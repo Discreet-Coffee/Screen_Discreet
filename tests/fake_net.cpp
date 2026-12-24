@@ -33,7 +33,7 @@ static ProfileStep step(const char* name, float bar, bool ramp, int seconds, flo
 
 void reset() {
   MachineData d;
-  d.online = true; d.temp = 92.8f; d.setpoint = 93; d.pressuresetpoint = 9; d.preinftime = 8; d.bloomtime = 0; d.prepressure = 3;
+  d.online = true; d.temp = 89.8f; d.setpoint = 90; d.pressuresetpoint = 9; d.preinftime = 8; d.bloomtime = 0; d.prepressure = 3;
   d.targetweight = 36; d.weightoffset = 1; d.scaleOn = true; d.weightSource = 1;
 #ifndef OLD_SCREEN
   d.tankOn = true; d.tankLeftL = 1.4f; d.tankSizeL = 2.1f;
@@ -45,8 +45,8 @@ void reset() {
   data = d;
 
   MachineConfig c;
-  c.loaded = true; c.version = 1; c.Kp = 99; c.Ki = 0.6f; c.Kd = 10; c.offset = 7; c.steamSetpoint = 135; c.weightOffset = 1;
-  c.setpoint = 93; c.targetWeight = 36; c.predictOn = true; c.logShots = true;
+  c.loaded = true; c.version = 1; c.Kp = 75; c.Ki = 3; c.Kd = 40; c.offset = 8; c.steamSetpoint = 135; c.weightOffset = 1;   // a new machine's own values: the pictures are in the guides
+  c.setpoint = 90; c.targetWeight = 36; c.predictOn = true; c.logShots = true;
   config = c;
 
   alerts = MachineAlerts(); alerts.seq = 1;
