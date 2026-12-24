@@ -30,10 +30,9 @@
 
 // ---- Look ----
 #define UI_DARK              0             // the colours until a choice is saved: 0 = light, 1 = dark
-                                           // (the Dark mode switch on the Defaults page saves a choice)
+                                           // (the Dark mode switch on the Settings page saves a choice)
 
 // ---- Behaviour ----
-#define STEAM_THRESHOLD_C    100           // setpoint >= this => treated as steam mode
 #define CHART_SAMPLE_MS      500           // graph takes one reading every 0.5 s (2 per second)
 #define GRAPH_SECS_DEFAULT   45            // seconds of history on the graph at first start
 #define GRAPH_SECS_MIN       15
@@ -47,6 +46,13 @@
 #define IDLE_DIM_MS          120000        // dim after 2 minutes without touch or shot
 #define DIM_LEVEL            12            // 0-97
 #define FULL_LEVEL           90            // 0-97
+
+// ---- Photo frame (JPEG photos in the root of the screen's SD card, FAT32) ----
+#define PHOTO_START_MS       60000         // machine out of reach (and no touch) this long: photos start
+#define PHOTO_SHOW_MS        10000         // each photo stays this long
+#define PHOTO_FADE_MS        250           // fade out, then the same again fading in
+#define PHOTO_RETRY_MS       60000         // no card or no photos: look again after this
+#define PHOTO_MAX_FILES      1000          // photos beyond this are left out
 
 // ---- Over-the-air updates ----
 #define OTA_HOSTNAME         "discreet-screen"   // name shown in the Arduino IDE port list

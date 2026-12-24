@@ -1,8 +1,8 @@
 # Discreet Screen
 
-> **Latest release: V1.3.1 (9 Dec 2026),** for machine firmware [V2.2.1](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.2.1): the machine's own Wi-Fi, and its Wi-Fi set from the screen. The last release tested over many shots is V1.1.1 (with machine V2.1.2). Edge cases may still turn up, so please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
+> **Latest release: V1.5.0 (24 Dec 2026),** for machine firmware [V2.4.0](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.4.0). Update both together. What has not been checked yet is in the [release notes](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest). Please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
 
-The touchscreen for **Discreet**, the Gaggia Classic controller. It runs on a
+The touchscreen for **Discreet**, a free espresso machine controller. It runs on a
 **Waveshare ESP32-S3 Touch LCD 7B** (7 inch, 1024 x 600) and talks to the machine
 over Wi-Fi: it shows temperature, pressure and the shot graph, and sends the
 button presses to the machine.
@@ -11,41 +11,42 @@ Website: [discreetcoffee.co.uk](https://discreetcoffee.co.uk) · Join the Discor
 
 ![Brew screen](images/brew.png)
 
-*Near the end of a blooming shot: pre-infusion, bloom, a ramp to 9 bar, a decline towards
-6 bar, the weight stop at 36 g, then the pressure ramping down. The machine's web page looks
-the same.*
+*Near the end of a Classic shot: 8 seconds of pre-infusion at 3 bar, then 9 bar until the weight
+stop at 36 g. The pressure and weight are from a real shot. The pictures are drawn by the screen's own
+code (`tests/`), and the machine's web page has the same pages.*
 
-| Dark mode | Controls | Defaults |
+| Dark mode | Controls | Settings |
 | --- | --- | --- |
-| ![Dark mode](images/brew_dark.png) | ![Controls](images/controls.png) | ![Defaults](images/defaults.png) |
+| ![Dark mode](images/brew_dark.png) | ![Controls](images/controls.png) | ![Settings](images/settings.png) |
 
-| Tuning | Profiles | Building a profile |
+| Advanced | Profiles | Building a profile |
 | --- | --- | --- |
-| ![Tuning](images/tuning.png) | ![Profiles](images/profiles.png) | ![Profile editor](images/editor.png) |
+| ![Advanced](images/advanced.png) | ![Profiles](images/profiles.png) | ![Profile editor](images/editor.png) |
 
-| Editing a step |
-| --- |
-| ![Step panel](images/step.png) |
+| Editing a step | Low water: the shot waits | The OPV test |
+| --- | --- | --- |
+| ![Step panel](images/step.png) | ![The water tank question](images/tank.png) | ![The OPV test](images/opv.png) |
 
 ## The pages
 
 - **Brew:**
   - temperature, pressure, weight and the shot graph;
   - the shot timer and pump power;
-  - **Profiles** (greyed out while steaming), **Brew**, **Steam**, **Tare** and **Flush** buttons. Flush fills the screen with "Flush mode on": the brew switch then just runs the pump, with no scale, profile or shot checks, until you tap Stop flush mode.
+  - **Profiles** (greyed out while steaming), **Brew**, **Steam**, **Tare**, **Flush** and **Tank refilled** buttons. Flush fills the screen with "Flush mode on": the brew switch then just runs the pump, with no scale, profile or shot checks, until you tap Stop flush mode.
+  - **Low water:** there is no sensor, the machine counts the water it uses. When little is left, a shot waits and a card asks you to check the tank: continue, cancel, or tell it what is really left, so it learns. Tap **Tank refilled** each time you fill it.
   - The weight card shows DISABLED with no scale, ZEROING SCALE... while the scale is checked before the pump starts, and NO WEIGHT STOP when a shot runs without it. If the scale will not zero, error E10 pops up with a Continue with shot button.
 
   The blue "Profile" line shows the profile in use (tap it to change it). During a profile shot, the card shows which step is running.
 - **Controls:**
   - the Classic shot settings: brew temperature, pressure, pre-infusion, pre-infusion pressure, bloom and brew weight;
   - with a profile in use, everything except brew temperature is greyed out, because the profile sets it.
-- **Defaults:**
-  - the saved brew temperature, steam temperature and brew weight;
-  - **Tuning** (the heater's PID, temperature offset and weight offset);
-  - **Scale calibration** for the load cell: tare the empty scale, put exactly 400 g on (a mug of water), wait, then calibrate.
+- **Settings:**
+  - the saved brew temperature, steam temperature and brew weight, dark mode and Wi-Fi;
+  - **PID:** the heater's Kp, Ki and Kd, and PID only mode;
+  - **Advanced:** the offsets and graph time, the 3-way valve relay switch, load cell calibration (tare it empty, put exactly 400 g on, wait, then calibrate), the OPV test, the size of the water tank, predicted weight, and NEW INSTALL, the test for a newly built machine.
 
-  The grey line at the bottom shows the addresses, the Wi-Fi signal, and when the screen and machine firmware were built.
-- **Profiles:** pressure profiles kept on the machine's SD card. **Classic** is the standard pre-infusion, bloom and extraction shot.
+  The grey line at the bottom shows the addresses, the Wi-Fi signal, and the screen and machine versions.
+- **Profiles:** pressure profiles kept on the machine's SD card. **Classic** is the standard pre-infusion, bloom and extraction shot. **Maintenance** (30 °C) is for working on the machine: a new machine starts in it, and a shot in it asks first.
   - Pick a profile to see its graph, then **Use this**, **Edit**, **Copy** or **Delete**.
   - **+ New** and **From template** (Blooming, Lever, Turbo, Simple) start a new one.
   - **The editor** sets the name, temperature, stop weight, and whether the pressure is dumped or ramps down at the weight.
@@ -53,17 +54,23 @@ the same.*
   - The machine checks every profile and the screen shows its reason if one is refused.
 
 The screen reads its setting limits from the machine, so it never offers a value the
-machine would refuse. Errors and warnings from the machine pop up on any page.
+machine would refuse. Errors and warnings from the machine pop up on any page. If the
+screen loses the machine during a shot, a bar says that the shot is still running, and whether it will stop by itself.
+
+**Photo frame.** Put JPEG photos in the root of an SD card (FAT32) in the screen. When the machine
+has been off for a minute, and nobody has touched the screen for a minute, it shows them for
+10 seconds each until the machine comes back or you tap the screen. With no card or no photos, nothing changes.
 
 ## What you need
 
 - A Waveshare ESP32-S3 Touch LCD 7B
-- A Discreet machine running **Discreet V2** firmware, on the same Wi-Fi network
-  (the screen uses V2's `/api/...` addresses, and shows its error pop-ups)
+- A Discreet machine running **V2.4.0** firmware, on the same Wi-Fi network. Update the two together:
+  with an older machine, the new pages have nothing to talk to
 - The Arduino IDE with Waveshare's **ESP32 XIP board package, version 3.1.1**
   (the board appears as "Waveshare ESP32S3 XIP")
 - The screen libraries. You will need to install them manually:
-  - LVGL 8.4.0, with its settings file `lv_conf.h`
+  - LVGL 8.4.0, with this repository's settings file for it: copy `lvgl_settings/lv_conf.h` into your `libraries`
+    folder, next to the `lvgl` folder. Any other `lv_conf.h` gives the pages too little memory, and it will not build
   - ArduinoJson 7.4.3
   - Screen Libs (the Waveshare display, touch and I2C drivers)
 
@@ -91,17 +98,20 @@ shared as a zip: install them manually (the list above).
 4. Start the coffee machine. With no Wi-Fi set (machine V2.2.1 or later, SD card copied as it
    is), it runs its own network **Discreet Coffee** and the screen joins it by itself: the top
    bar says **Discreet AP**.
-5. Set the Wi-Fi for both: **Defaults → WI-FI → MACHINE WI-FI**, tap your network and type its
+5. Set the Wi-Fi for both: **Settings → WI-FI → MACHINE WI-FI**, tap your network and type its
    password. The machine joins it, and the screen saves the same network and moves too. If
    the password is wrong, nothing changes: try again.
 
 **No Wi-Fi? It still works.** A machine with no Wi-Fi set, or that can't join yours, runs
 Discreet Coffee, and the screen joins it by itself. If neither your Wi-Fi nor the machine's
 network is found, Wi-Fi setup opens. To put the screen on a different network from the
-machine: **Defaults → WI-FI** and tap a network (that sets the screen's own Wi-Fi only).
+machine: **Settings → WI-FI** and tap a network (that sets the screen's own Wi-Fi only).
 
 The file holds no Wi-Fi details: they are typed in on the screen and kept in its own memory.
-To change network later: **Defaults → WI-FI**, or tap the red "No Wi-Fi" banner.
+To change network later: **Settings → WI-FI**, or tap the red "No Wi-Fi" banner.
+
+**Updating later.** The simplest way is the same steps again with the new full flash file. The
+screen forgets its Wi-Fi, so choose it again afterwards. Update the machine at the same time.
 
 ## Board settings (Arduino IDE, Tools menu)
 
@@ -129,3 +139,16 @@ Arduino IDE port list as `discreet-screen`.
 ## Related
 
 The machine firmware is a separate project: [Discreet-Coffee/Discreet_v2.0](https://github.com/Discreet-Coffee/Discreet_v2.0).
+
+## License
+
+**Free for your own machine. Not for making money.** From V1.5.0 the code is under the
+[PolyForm Noncommercial License 1.0.0](LICENSE). In short:
+
+- **You can** use it, change it, build it and share it, for your own machine, for fun, for study, or for a charity or school.
+- **You can't** sell it, sell machines or kits with it, or use it in a business, without asking first. Have something in mind?
+  [Get in touch](https://discreetcoffee.co.uk/contact).
+- If you share it, pass on the licence and the "Required Notice" line at the top of it.
+
+Versions before V1.5.0 were published under GPL v3 and stay under it. The libraries inside the firmware have their own licences:
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

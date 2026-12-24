@@ -11,6 +11,9 @@
 #include "screen_discreet_version.h"
 
 #define ALERTS_POLL_MS 1000
+// A button tapped while the machine was out of reach is not sent later (SC-01, audit 2026-12-16):
+// STEAM, WEIGHT OFF, TARE or a +/- tapped at night must not reach the machine the next morning.
+#define CMD_MAX_AGE_MS 3000
 
 // ---------------------------------------------------------------- state ----
 static SemaphoreHandle_t g_mtx;
@@ -24,48 +27,50 @@ static volatile bool     g_saveRequested = false;
 static QueueHandle_t     g_cmdQ;
 static IPAddress         g_ip;
 static bool              g_haveIp = false;
-static uint32_t          g_seq = 0;
 static volatile bool     g_paused = false;
 static volatile int      g_link = NET_WIFI_DOWN;
 
 enum { CMD_ADJUST = 0, CMD_COMMAND = 1 };
 struct Cmd {
-  uint8_t kind;
-  char    name[28];
-  int     delta;
+  uint8_t  kind;
+  char     name[28];
+  int      delta;
+  uint32_t queuedMs;                            // millis() when it was tapped
 };
 
 static inline void lock()   { xSemaphoreTake(g_mtx, portMAX_DELAY); }
 static inline void unlock() { xSemaphoreGive(g_mtx); }
 
-// ----------------------------------------------------------------- HTTP ----
-static bool httpGet(const String& path, String& body) {
-  if (!g_haveIp) return false;
-  HTTPClient http;
-  http.setConnectTimeout(HTTP_TIMEOUT_MS);
-  http.setTimeout(HTTP_TIMEOUT_MS);
-  http.setReuse(false);
-  String url = "http://" + g_ip.toString() + path;
-  if (!http.begin(url)) return false;
-  int code = http.GET();
-  bool ok = (code == 200);
-  if (ok) body = http.getString();
-  http.end();
-  return ok;
+// Copies text into a fixed-size buffer: cut to fit, always ending in 0 (no text counts as "").
+static void copyText(char* to, size_t size, const char* from) {
+  strncpy(to, from ? from : "", size - 1);
+  to[size - 1] = 0;
 }
 
-static bool httpPostJson(const String& path, const String& json) {
-  if (!g_haveIp) return false;
+// ----------------------------------------------------------------- HTTP ----
+#define HTTP_SAVE_TIMEOUT_MS 4000   // replies that may wait for the machine's SD card (saves, commands)
+
+// One request to the machine. Returns the HTTP code, or -1 if its address is not known yet.
+// readTimeoutMs: how long to wait for the reply. bodyOut (if given) gets the reply: on any code
+// (an error carries the machine's reason), or with okBodyOnly only on 200 (the polls).
+static int httpRequest(const char* method, const String& path, const String* json, String* bodyOut,
+                       uint16_t readTimeoutMs = HTTP_SAVE_TIMEOUT_MS, bool okBodyOnly = false) {
+  if (!g_haveIp) return -1;
   HTTPClient http;
   http.setConnectTimeout(HTTP_TIMEOUT_MS);
-  http.setTimeout(4000);                       // SD write on the machine can be slow
+  http.setTimeout(readTimeoutMs);
   http.setReuse(false);
-  String url = "http://" + g_ip.toString() + path;
-  if (!http.begin(url)) return false;
-  http.addHeader("Content-Type", "application/json");
-  int code = http.POST(json);
+  if (!http.begin("http://" + g_ip.toString() + path)) return -1;
+  if (json) http.addHeader("Content-Type", "application/json");
+  int code = http.sendRequest(method, json ? *json : String());
+  if (bodyOut && (okBodyOnly ? code == 200 : code > 0)) *bodyOut = http.getString();
   http.end();
-  return code == 200;
+  return code;
+}
+
+// The polls: a GET with the short timeout, true (and the reply) only on 200.
+static bool httpGet(const String& path, String& body) {
+  return httpRequest("GET", path, nullptr, &body, HTTP_TIMEOUT_MS, true) == 200;
 }
 
 // -------------------------------------------------------------- polling ----
@@ -80,7 +85,7 @@ static bool pollValues() {
   String body;
   if (!httpGet("/api/status", body)) return false;
 
-  DynamicJsonDocument doc(2048);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return false;
   JsonObject set  = doc["settings"];
   JsonObject live = doc["live"];
@@ -89,7 +94,7 @@ static bool pollValues() {
   d.temp             = doc["temperatureC"] | 0.0f;
   d.pressure         = doc["pressureBar"] | 0.0f;
   d.weight           = doc["weightG"] | 0.0f;
-  d.setpoint         = (int)(doc["targetTempC"] | 0.0f);      // the heater's target now (brew or steam)
+  d.setpoint         = (int)lroundf(doc["targetTempC"] | 0.0f);   // the heater's target now (brew or steam), rounded (SC-07)
   d.pressuresetpoint = live["extractionPressureBar"] | 0;
   d.preinftime       = live["preinfusionS"] | 0;
   d.bloomtime        = live["bloomS"] | 0;
@@ -98,37 +103,55 @@ static bool pollValues() {
   d.pumppower        = doc["pumpPower"] | 0;
   d.targetweight     = set["targetWeightG"] | 0.0f;
   d.weightoffset     = set["weightOffsetG"] | 0.0f;
-  d.Kp               = set["pidKp"] | 0.0f;
-  d.Ki               = set["pidKi"] | 0.0f;
-  d.Kd               = set["pidKd"] | 0.0f;
-  d.steamSetpoint    = set["steamTempC"] | 0.0f;
   d.scaleOn          = doc["scaleOn"] | false;
   d.steaming         = doc["steaming"] | false;
+  JsonObject ask     = doc["predictAsk"];
+  d.predictAsk       = ask["pending"] | false;
+  d.predictAskTargetG = ask["predictedG"] | (ask["targetG"] | 0.0f);   // what it predicted (machine V2.3.9; older: the target)
+  d.learning         = ask["learning"] | false;          // machine V2.3.12
+  d.learnDone        = ask["done"] | true;
+  d.learnShots       = ask["shots"] | 0;
+  d.learnNeed        = ask["need"] | 5;
+  JsonObject rep     = ask["report"];
+  d.reportPending    = rep["pending"] | false;
+  d.reportCupG       = rep["cupG"] | 0.0f;
+  d.reportPredictedG = rep["predictedG"] | 0.0f;
+  copyText(d.reportBy, sizeof(d.reportBy), rep["by"] | "scale");
+  d.predictOnNow     = doc["settings"]["predictOn"] | false;
   const char* src    = doc["scaleSource"] | "";
-  d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : 0;
+  d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : strcmp(src, "predict") == 0 ? 3 : 0;
+  d.weightOn         = doc["weightOn"] | true;
   const char* shotSt = doc["shotState"] | "idle";
   const bool brewOn  = doc["brewSwitchOn"] | false;
-  d.scaleHold        = brewOn && strcmp(shotSt, "hold") == 0;
+  d.maintAsk         = doc["maintenanceAsk"] | false;
+  d.valveRelay       = set["valveRelay"] | true;
+  d.pidOnly          = set["pidOnly"] | false;
+  JsonObject tank    = doc["tank"];                       // machine V2.4.0
+  d.tankOn           = tank["on"] | false;
+  d.tankLeftL        = tank["leftL"] | 0.0f;
+  d.tankAsk          = tank["ask"] | false;
+  d.tankSizeL        = set["tankLitres"] | 0.0f;
+  d.scaleHold        = brewOn && strcmp(shotSt, "hold") == 0 && !d.maintAsk && !d.tankAsk;
   d.scaleWaiting     = doc["scaleWaiting"] | false;
+  d.shotRunning      = brewOn && !d.maintAsk && !d.tankAsk && !d.scaleWaiting && strcmp(shotSt, "idle") != 0 &&
+                       strcmp(shotSt, "weightReached") != 0 && strcmp(shotSt, "aborted") != 0;
   d.flushMode        = doc["flushMode"] | false;
   d.brewOn           = brewOn;
   d.weightStopOff    = brewOn && !d.scaleHold && d.weightSource > 0 && strcmp(doc["scaleTrust"] | "", "ignored") == 0;
 
   JsonObject prof    = doc["profile"];
-  strncpy(d.profileName, prof["name"] | "", sizeof(d.profileName) - 1);
-  d.profileName[sizeof(d.profileName) - 1] = 0;
+  copyText(d.profileName, sizeof(d.profileName), prof["name"] | "");
   d.profileStep      = prof["step"] | 0;
   d.profileSteps     = prof["steps"] | 0;
   d.profileTargetBar = prof["targetBar"] | 0.0f;
   if (d.profileName[0]) d.targetweight = prof["stopAtWeightG"] | 0.0f;   // a profile's own stop weight
-  strncpy(d.machineVersion, doc["firmware"] | "", sizeof(d.machineVersion) - 1);
-  d.machineVersion[sizeof(d.machineVersion) - 1] = 0;
+  copyText(d.machineVersion, sizeof(d.machineVersion), doc["firmware"] | "");
   JsonObject wifi    = doc["wifi"];
   const char* wm     = wifi["mode"] | "";
   d.wifiMode         = strcmp(wm, "own") == 0 ? 1 : wm[0] ? 0 : -1;
-  strncpy(d.wifiReason, wifi["ownReason"] | "", sizeof(d.wifiReason) - 1);
-  d.wifiReason[sizeof(d.wifiReason) - 1] = 0;
+  copyText(d.wifiReason, sizeof(d.wifiReason), wifi["ownReason"] | "");
   d.wifiHomeBack     = wifi["homeBack"] | false;
+  copyText(d.wifiHome, sizeof(d.wifiHome), wifi["homeName"] | "");
   d.wifiTryId        = wifi["tryId"] | 0;
   const char* ts     = wifi["tryState"] | "";
   d.wifiTryState     = strcmp(ts, "trying") == 0 ? 1 : strcmp(ts, "joined") == 0 ? 2 : strcmp(ts, "failed") == 0 ? 3 : 0;
@@ -141,15 +164,9 @@ static bool pollValues() {
 
   d.online = true;
   lock();
-  d.seq = ++g_seq;
   g_data = d;
   unlock();
   return true;
-}
-
-static void copyText(char* to, size_t size, const char* from) {
-  strncpy(to, from ? from : "", size - 1);
-  to[size - 1] = 0;
 }
 
 static void readAlert(JsonObject o, AlertInfo& a) {
@@ -168,7 +185,7 @@ static void readAlert(JsonObject o, AlertInfo& a) {
 static void pollAlerts() {
   String body;
   if (!httpGet("/api/alerts", body)) return;
-  DynamicJsonDocument doc(8192);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return;
 
   static MachineAlerts a;                       // large: kept off the task's stack
@@ -206,7 +223,7 @@ static void readRange(JsonArray arr, const char* key, Range& r) {
 static void loadLimits() {
   String body;
   if (!httpGet("/api/limits", body)) return;
-  DynamicJsonDocument doc(4096);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return;
   MachineLimits l;                                 // starts as the built-in values
   JsonArray s = doc["settings"], live = doc["live"];
@@ -243,7 +260,7 @@ bool net_get_limits(MachineLimits& out, uint32_t lastVersion) {
 static void loadConfig() {
   String body;
   if (!httpGet("/api/config", body)) return;
-  DynamicJsonDocument doc(1536);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return;
 
   // If a key is missing, fall back to the machine's live value
@@ -261,6 +278,8 @@ static void loadConfig() {
   c.steamSetpoint = doc["steamTempC"] | 0.0f;
   c.weightOffset  = doc["weightOffsetG"] | 0.0f;
   c.PIDonly       = doc["pidOnly"] | false;
+  c.predictOn     = doc["predictOn"] | false;
+  c.logShots      = doc["logShots"] | false;
   c.setpoint      = doc["brewTempC"] | liveSetpoint;
   c.targetWeight  = doc["targetWeightG"] | liveTarget;
   c.loaded        = true;
@@ -279,7 +298,7 @@ static void saveConfig() {
   c = g_cfgToSave;
   unlock();
 
-  DynamicJsonDocument doc(512);
+  JsonDocument doc;
   doc["pidKp"]         = c.Kp;
   doc["pidKi"]         = c.Ki;
   doc["pidKd"]         = c.Kd;
@@ -287,12 +306,13 @@ static void saveConfig() {
   doc["steamTempC"]    = c.steamSetpoint;
   doc["weightOffsetG"] = c.weightOffset;
   doc["pidOnly"]       = c.PIDonly;
+  doc["predictOn"]     = c.predictOn;
   doc["brewTempC"]     = (int)lroundf(c.setpoint);       // default brew temp
   doc["targetWeightG"] = (int)lroundf(c.targetWeight);   // default brew weight
 
   String out;
   serializeJson(doc, out);
-  bool ok = httpPostJson("/api/config", out);
+  bool ok = httpRequest("POST", "/api/config", &out, nullptr) == 200;
   g_saveStatus = ok ? 2 : 3;
   if (ok) loadConfig();                         // refresh our copy
 }
@@ -321,28 +341,13 @@ static String urlEncode(const char* s) {
   return out;
 }
 
-// Any request, keeping the machine's answer (for its error message). Returns the HTTP code.
-static int httpRequest(const char* method, const String& path, const String* json, String* bodyOut) {
-  if (!g_haveIp) return -1;
-  HTTPClient http;
-  http.setConnectTimeout(HTTP_TIMEOUT_MS);
-  http.setTimeout(4000);                       // a save writes to the machine's SD card
-  http.setReuse(false);
-  if (!http.begin("http://" + g_ip.toString() + path)) return -1;
-  if (json) http.addHeader("Content-Type", "application/json");
-  int code = http.sendRequest(method, json ? *json : String());
-  if (bodyOut && code > 0) *bodyOut = http.getString();
-  http.end();
-  return code;
-}
-
 static void finishOp(int code, const String& body, const char* okText) {
   lock();
   if (code == 200) {
     g_profStatus = PROF_OK;
     snprintf(g_profMessage, sizeof(g_profMessage), "%s", okText);
   } else {
-    DynamicJsonDocument doc(256);
+    JsonDocument doc;
     const char* why = (deserializeJson(doc, body) == DeserializationError::Ok) ? (doc["error"] | "") : "";
     if (!why[0]) why = code < 0 ? "machine not reachable" : "the machine said no";
     g_profStatus = PROF_FAILED;
@@ -354,7 +359,7 @@ static void finishOp(int code, const String& body, const char* okText) {
 static void loadProfileList() {
   String body;
   if (httpRequest("GET", "/api/profiles", nullptr, &body) != 200) return;
-  DynamicJsonDocument doc(4096);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return;
   static ProfileList l;                        // large: kept off the task's stack
   l = ProfileList();
@@ -363,6 +368,8 @@ static void loadProfileList() {
     if (l.count >= PROFILE_LIST_MAX) break;
     copyText(l.names[l.count++], PROFILE_NAME_MAX + 1, v | "");
   }
+  l.builtIn = doc["builtIn"].as<JsonArray>().size();       // the machine lists them first
+  if (l.builtIn > l.count) l.builtIn = l.count;
   lock();
   l.version = g_profList.version + 1;
   g_profList = l;
@@ -370,7 +377,7 @@ static void loadProfileList() {
 }
 
 static bool parseProfile(const String& body, ProfileData& p) {
-  DynamicJsonDocument doc(8192);
+  JsonDocument doc;
   if (deserializeJson(doc, body)) return false;
   p = ProfileData();
   copyText(p.name, sizeof(p.name), doc["name"] | "");
@@ -392,15 +399,15 @@ static bool parseProfile(const String& body, ProfileData& p) {
 }
 
 static String profileJson(const ProfileData& p) {
-  DynamicJsonDocument doc(8192);
+  JsonDocument doc;
   doc["name"] = p.name;
   doc["temperatureC"] = p.temperatureC;
   doc["stopAtWeightG"] = p.stopAtWeightG;
   doc["atWeight"] = p.rampDownAtWeight ? "rampDown" : "dump";
-  JsonArray steps = doc.createNestedArray("steps");
+  JsonArray steps = doc["steps"].to<JsonArray>();
   for (int i = 0; i < p.stepCount; i++) {
     const ProfileStep& s = p.steps[i];
-    JsonObject o = steps.createNestedObject();
+    JsonObject o = steps.add<JsonObject>();
     if (s.name[0]) o["name"] = s.name;
     if (s.pumpOff) o["pump"] = "off";
     else { o["pressureBar"] = s.pressureBar; o["transition"] = s.ramp ? "ramp" : "jump"; }
@@ -443,7 +450,7 @@ static void processProfiles() {
         code = httpRequest("DELETE", "/api/profile?name=" + urlEncode(name), nullptr, &body);
         finishOp(code, body, "Deleted");
       } else {
-        DynamicJsonDocument doc(128);
+        JsonDocument doc;
         doc["name"] = name;
         String json;
         serializeJson(doc, json);
@@ -477,7 +484,7 @@ static void processCalibration() {
     g_calStartReq = false;
     // too late (the machine was out of reach): never calibrate later with whatever is on the scale then
     if (millis() - g_calRequestedAt > 5000) { setCal(CAL_FAILED, "no answer from the machine. Try again"); return; }
-    DynamicJsonDocument doc(64);
+    JsonDocument doc;
     doc["knownWeightG"] = g_calKnownG;
     String json, body;
     serializeJson(doc, json);
@@ -486,7 +493,7 @@ static void processCalibration() {
       g_calStartedAt = g_calLastPoll = millis();
       return;                                    // running: polled below
     }
-    DynamicJsonDocument r(256);
+    JsonDocument r;
     const char* why = (deserializeJson(r, body) == DeserializationError::Ok) ? (r["error"] | "") : "";
     setCal(CAL_FAILED, why[0] ? why : "the machine did not answer");
     return;
@@ -498,13 +505,322 @@ static void processCalibration() {
     if (millis() - g_calStartedAt > 10000) setCal(CAL_FAILED, "no answer from the machine");
     return;
   }
-  DynamicJsonDocument r(256);
+  JsonDocument r;
   if (deserializeJson(r, body)) return;
   const char* state = r["state"] | "";
   const char* message = r["message"] | "";
   if (strcmp(state, "done") == 0)        setCal(CAL_DONE, message);
   else if (strcmp(state, "failed") == 0) setCal(CAL_FAILED, message);
   else if (millis() - g_calStartedAt > 10000) setCal(CAL_FAILED, "took too long");
+}
+
+// ------------------------------------------------ predicted weight tuning ----
+static volatile bool g_predReq = false;
+static float         g_predCupG = 0;
+static bool          g_predSkip = false;
+static volatile int  g_predState = PRED_IDLE;
+static int           g_predShots = 0;
+static char          g_predMessage[96] = "";
+
+static void processPredict() {
+  if (!g_predReq) return;
+  g_predReq = false;
+  JsonDocument doc;
+  if (g_predSkip) doc["skip"] = true;
+  else            doc["cupG"] = roundf(g_predCupG * 10.0f) / 10.0f;
+  String json, body;
+  serializeJson(doc, json);
+  const int code = httpRequest("POST", "/api/predict", &json, &body);
+  JsonDocument r;
+  const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+  lock();
+  if (code == 200) {
+    g_predState = PRED_OK;
+    g_predShots = parsed ? (r["shots"] | 0) : 0;
+    g_predMessage[0] = 0;
+  } else {
+    g_predState = PRED_FAILED;
+    copyText(g_predMessage, sizeof(g_predMessage), parsed ? (r["error"] | "the machine did not answer") : "the machine did not answer");
+  }
+  unlock();
+  pollValues();                                  // the question goes away straight away
+}
+
+// --------------------------------------------------------- the water tank ----
+static volatile bool g_tankReq = false;
+static bool          g_tankIsSize = false;       // the size is a setting: /api/config
+static char          g_tankJson[64] = "";
+static volatile int  g_tankState = PRED_IDLE;
+static char          g_tankMessage[96] = "";
+
+static void tankQueue(const char* json, bool isSize) {
+  lock();
+  copyText(g_tankJson, sizeof(g_tankJson), json);
+  g_tankIsSize = isSize;
+  g_tankState = PRED_SENDING;
+  g_tankMessage[0] = 0;
+  unlock();
+  g_tankReq = true;
+}
+
+static void processTank() {
+  if (!g_tankReq) return;
+  g_tankReq = false;
+  lock();
+  String json = g_tankJson, body;
+  const bool isSize = g_tankIsSize;
+  unlock();
+  const int code = httpRequest("POST", isSize ? "/api/config" : "/api/tank", &json, &body);
+  JsonDocument r;
+  const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+  lock();
+  g_tankState = code == 200 ? PRED_OK : PRED_FAILED;
+  copyText(g_tankMessage, sizeof(g_tankMessage), code == 200 ? "" : parsed ? (r["error"] | "the machine did not answer") : "the machine did not answer");
+  unlock();
+  pollValues();                                  // the question goes away, and the new level shows, straight away
+}
+
+// ------------------------------------------------- the OPV check ----
+#define OPV_POLL_MS 400
+static volatile bool g_opvWatch = false;
+static uint32_t      g_opvLastPoll = 0;
+static OpvState      g_opv;
+static int16_t*      g_opvT = nullptr;           // OPV_ROWS_MAX each, in PSRAM when there is some
+static int16_t*      g_opvB = nullptr;
+static volatile bool g_opvPostReq = false;
+static char          g_opvPostJson[96] = "";
+static volatile int  g_opvPostState = PRED_IDLE;
+static char          g_opvPostMessage[96] = "";
+
+static void pollOpv() {
+  if (!g_opvT) {
+    g_opvT = (int16_t*)ps_malloc(OPV_ROWS_MAX * sizeof(int16_t));
+    g_opvB = (int16_t*)ps_malloc(OPV_ROWS_MAX * sizeof(int16_t));
+    if (!g_opvT || !g_opvB) return;
+  }
+  int have;
+  lock(); have = g_opv.rowCount; unlock();
+  String body;
+  if (!httpGet("/api/opvcheck?from=" + String(have), body)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return;
+  OpvState s;
+  s.valid        = true;
+  s.armed        = doc["armed"] | false;
+  s.forgotten    = doc["forgotten"] | false;
+  s.known        = doc["known"] | true;
+  s.predicted    = doc["predicted"] | false;
+  s.brewSwitchOn = doc["brewSwitchOn"] | false;
+  copyText(s.phase, sizeof(s.phase), doc["phase"] | "");
+  copyText(s.result, sizeof(s.result), doc["result"] | "");
+  copyText(s.message, sizeof(s.message), doc["message"] | "");
+  s.opvBar      = doc["opvBar"] | 12.0f;
+  s.aboveBar    = doc["aboveBar"] | 1.0f;
+  s.targetBar   = doc["targetBar"] | 13.0f;
+  s.stopBar     = doc["stopBar"] | 0.0f;
+  s.foundBar    = doc["foundBar"] | 0.0f;
+  s.pressureBar = doc["pressureBar"] | 0.0f;
+  s.lineSlope   = doc["lineSlope"] | 0.0f;
+  s.lineAt0     = doc["lineAt0"] | 0.0f;
+  s.climbMs     = doc["climbMs"] | -1;
+  s.stopMs      = doc["stopMs"] | -1;
+  s.tapMs       = doc["tapMs"] | -1;
+  s.answer      = doc["answer"] | 0;
+  const int machineRows = doc["rowCount"] | 0;
+  lock();
+  if (machineRows < have) {
+    s.rowCount = 0;                               // a new run: read it again from the start
+  } else {
+    int n = have;
+    for (JsonArray r : doc["rows"].as<JsonArray>()) {
+      if (n >= OPV_ROWS_MAX) break;
+      g_opvT[n] = (int16_t)lroundf((r[0] | 0.0f) * 10.0f);
+      g_opvB[n] = (int16_t)lroundf((r[1] | 0.0f) * 10.0f);
+      n++;
+    }
+    s.rowCount = n;
+  }
+  g_opv = s;
+  unlock();
+}
+
+static void processOpv() {
+  if (g_opvPostReq) {
+    g_opvPostReq = false;
+    String json = g_opvPostJson, body;
+    const int code = httpRequest("POST", "/api/opvcheck", &json, &body);
+    JsonDocument r;
+    const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+    lock();
+    g_opvPostState = code == 200 ? PRED_OK : PRED_FAILED;
+    copyText(g_opvPostMessage, sizeof(g_opvPostMessage), code == 200 ? "" : parsed ? (r["error"] | "the machine did not answer") : "the machine did not answer");
+    unlock();
+    g_opvLastPoll = 0;                            // show the answer straight away
+  }
+  if (!g_opvWatch || millis() - g_opvLastPoll < OPV_POLL_MS) return;
+  g_opvLastPoll = millis();
+  pollOpv();
+}
+
+// ------------------------------------------------- the new install test ----
+#define INST_POLL_MS 500
+static volatile bool g_instWatch = false;
+static uint32_t      g_instLastPoll = 0;
+static InstState     g_inst;
+static int16_t       g_instT[INST_ROWS_MAX], g_instV[INST_ROWS_MAX];
+static volatile bool g_instPostReq = false;
+static char          g_instPostAction[12] = "";
+static volatile int  g_instPostState = PRED_IDLE;
+static char          g_instPostMessage[128] = "";
+
+static void pollInst() {
+  int have; bool hadHeat;
+  lock(); have = g_inst.rowCount; hadHeat = g_inst.heatGraph; unlock();
+  String body;
+  if (!httpGet("/api/installtest?from=" + String(have), body)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return;
+  static InstState s;                             // large: kept off the task's stack
+  s = InstState();
+  s.valid        = true;
+  s.running      = doc["running"] | false;
+  s.valveRelay   = doc["valveRelay"] | true;
+  s.brewSwitchOn = doc["brewSwitchOn"] | false;
+  copyText(s.phase, sizeof(s.phase), doc["phase"] | "");
+  copyText(s.message, sizeof(s.message), doc["message"] | "");
+  copyText(s.warning, sizeof(s.warning), doc["warning"] | "");
+  copyText(s.pressure, sizeof(s.pressure), doc["pressure"] | "");
+  copyText(s.valve, sizeof(s.valve), doc["valve"] | "");
+  copyText(s.heater, sizeof(s.heater), doc["heater"] | "");
+  s.step         = doc["step"] | 0;
+  s.pressureBar  = doc["pressureBar"] | 0.0f;
+  s.temperatureC = doc["temperatureC"] | 0.0f;
+  s.pumpPower    = doc["pumpPower"] | 0;
+  s.stepBar      = doc["bars"][s.step] | 0.0f;
+  JsonArray held = doc["held"];
+  for (size_t i = 0; i < held.size() && i < INST_BARS_MAX; i++) {
+    s.bars[i].bar = doc["bars"][i] | 0.0f; s.bars[i].held = held[i] | 0.0f;
+    s.barCount++;
+  }
+  for (JsonObject o : doc["temps"].as<JsonArray>()) {
+    if (s.tempCount >= INST_TEMPS_MAX) break;
+    auto& t = s.temps[s.tempCount++];
+    t.c = o["c"] | 0.0f; t.seconds = o["seconds"] | 0; t.skipped = o["skipped"] | false;
+  }
+  s.heatGraph = strcmp(doc["graph"] | "", "temperature") == 0;
+  const int machineRows = doc["rowCount"] | 0;
+  lock();
+  if (machineRows < have || s.heatGraph != hadHeat) {
+    s.rowCount = 0;                               // the other graph, or a new run: read it from the start
+  } else {
+    int n = have;
+    for (JsonArray r : doc["rows"].as<JsonArray>()) {
+      if (n >= INST_ROWS_MAX) break;
+      g_instT[n] = (int16_t)lroundf((r[0] | 0.0f) * (s.heatGraph ? 1.0f : 10.0f));
+      g_instV[n] = (int16_t)lroundf((r[1] | 0.0f) * 10.0f);
+      n++;
+    }
+    s.rowCount = n;
+  }
+  g_inst = s;
+  unlock();
+}
+
+static void processInst() {
+  if (g_instPostReq) {
+    g_instPostReq = false;
+    String json = String("{\"action\":\"") + g_instPostAction + "\"}", body;
+    const int code = httpRequest("POST", "/api/installtest", &json, &body);
+    JsonDocument r;
+    const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+    lock();
+    g_instPostState = code == 200 ? PRED_OK : PRED_FAILED;
+    copyText(g_instPostMessage, sizeof(g_instPostMessage), code == 200 ? "" : parsed ? (r["error"] | "the machine did not answer") : "the machine did not answer");
+    unlock();
+    g_instLastPoll = 0;                           // show the answer straight away
+  }
+  if (!g_instWatch || millis() - g_instLastPoll < INST_POLL_MS) return;
+  g_instLastPoll = millis();
+  pollInst();
+}
+
+// ------------------------------------- calibrating predicted weight ----
+#define CAL_POLL_MS 700
+static volatile bool g_pcalWatch = false;
+static uint32_t      g_pcalLastPoll = 0;
+static CalState      g_pcal;
+static volatile bool g_pcalPostReq = false;
+static char          g_pcalPostJson[64] = "";
+static volatile int  g_pcalPostState = PRED_IDLE;
+static char          g_pcalPostMessage[96] = "";
+
+static void pollPcal() {
+  String body;
+  if (!httpGet("/api/flowtest", body)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return;
+  CalState s;
+  s.valid = true;
+  JsonObject fl = doc["flow"];
+  s.armed = fl["armed"] | false;
+  s.forgotten = fl["forgotten"] | false;
+  s.scale = fl["scale"] | false;
+  s.liveG = fl["liveG"] | 0.0f;
+  copyText(s.phase, sizeof(s.phase), fl["phase"] | "");
+  copyText(s.message, sizeof(s.message), fl["message"] | "");
+  s.brewSwitchOn = doc["live"]["brewSwitchOn"] | false;
+  s.flowOk = doc["flowFit"]["ok"] | false;
+  s.measured = s.flowOk ? (int)doc["flowFit"]["table"].size() : 0;
+  JsonObject lg = doc["log"];
+  s.logOn = lg["on"] | false;
+  s.logging = lg["logging"] | false;
+  JsonArray shots = lg["shots"];
+  s.shots = shots.size();
+  if (s.shots > 0) {
+    JsonObject last = shots[s.shots - 1];
+    s.lastPredictedG = last["predictedG"] | -1.0f;
+    const float cup = last["cupG"] | -1.0f, sc = last["scaleG"] | -1.0f;
+    s.lastCupG = cup >= 0 ? cup : sc;
+  }
+  JsonObject sf = doc["shotFit"];
+  s.fitOk = sf["ok"] | false;
+  s.withCup = sf["shots"] | 0;
+  s.needShots = sf["needShots"] | 4;
+  s.fitRetainG = sf["retainG"] | 0.0f;
+  s.fitLossGPerS = sf["highLossGPerS"] | 0.0f;
+  s.rmsNowG = sf["rmsNowG"] | 0.0f;
+  s.rmsFitG = sf["rmsFitG"] | 0.0f;
+  JsonObject m = doc["model"];
+  s.on = m["ready"] | false;
+  s.learning = m["learning"] | false;
+  s.builtIn = m["builtIn"] | true;
+  s.retainG = m["retainG"] | 0.0f;
+  s.highLossGPerS = m["highLossGPerS"] | 0.0f;
+  JsonObject ln = doc["learn"];
+  s.learnShots = ln["shots"] | 0;
+  s.learnNeed = ln["need"] | 5;
+  s.learnDone = ln["done"] | true;
+  lock();
+  g_pcal = s;
+  unlock();
+}
+
+static void processPcal() {
+  if (g_pcalPostReq) {
+    g_pcalPostReq = false;
+    String json = g_pcalPostJson, body;
+    const int code = httpRequest("POST", "/api/flowtest", &json, &body);
+    JsonDocument r;
+    const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
+    lock();
+    g_pcalPostState = code == 200 ? PRED_OK : PRED_FAILED;
+    copyText(g_pcalPostMessage, sizeof(g_pcalPostMessage), code == 200 ? "" : parsed ? (r["error"] | "the machine did not answer") : "the machine did not answer");
+    unlock();
+    g_pcalLastPoll = 0;
+  }
+  if (!g_pcalWatch || millis() - g_pcalLastPoll < CAL_POLL_MS) return;
+  g_pcalLastPoll = millis();
+  pollPcal();
 }
 
 // ----------------------------------------------------------- connection ----
@@ -682,20 +998,25 @@ static void resolveMachine() {
     ok = (WiFi.hostByName(MACHINE_HOST, ip) == 1);
     if (!ok && strlen(MACHINE_FALLBACK_IP) > 0) ok = ip.fromString(MACHINE_FALLBACK_IP);
   }
+  lock();                                       // net_info reads them from the display task (SC-13)
   g_ip = ip;
   g_haveIp = ok;
+  unlock();
 }
 
 // POST /api/wifi with the details from net_machine_wifi.
 static void processMachineWifi() {
-  if (!g_mwRequested) return;
+  JsonDocument doc;
+  lock();
+  const bool go = g_mwRequested;                // under the lock, as net_machine_wifi_cancel() can take it back
   g_mwRequested = false;
-  DynamicJsonDocument doc(256);
-  lock(); doc["ssid"] = g_nextSsid; doc["password"] = g_nextPass; unlock();
+  if (go) { doc["ssid"] = g_nextSsid; doc["password"] = g_nextPass; }
+  unlock();
+  if (!go) return;
   String json, body;
   serializeJson(doc, json);
   const int code = httpRequest("POST", "/api/wifi", &json, &body);
-  DynamicJsonDocument r(256);
+  JsonDocument r;
   const bool parsed = deserializeJson(r, body) == DeserializationError::Ok;
   lock();
   if (code == 200 && parsed) {
@@ -715,12 +1036,17 @@ static void processCommands() {
   Cmd c;
   bool any = false;
   while (xQueueReceive(g_cmdQ, &c, 0) == pdTRUE) {
-    DynamicJsonDocument doc(128);
+    const uint32_t ageMs = millis() - c.queuedMs;
+    if (ageMs > CMD_MAX_AGE_MS) {               // tapped while the machine was out of reach: drop it
+      Serial.printf("[net] not sent (tapped %lu s ago): %s\n", (unsigned long)(ageMs / 1000), c.name);
+      continue;
+    }
+    JsonDocument doc;
     if (c.kind == CMD_ADJUST) { doc["parameter"] = c.name; doc["delta"] = c.delta; }
     else                      { doc["command"] = c.name; }
     String json;
     serializeJson(doc, json);
-    httpPostJson(c.kind == CMD_ADJUST ? "/api/adjust" : "/api/command", json);
+    httpRequest("POST", c.kind == CMD_ADJUST ? "/api/adjust" : "/api/command", &json, nullptr);
     any = true;
   }
   if (any) pollValues();                        // show the result straight away
@@ -764,6 +1090,11 @@ static void netTask(void*) {
     processMachineWifi();
     processProfiles();
     processCalibration();
+    processPredict();
+    processTank();
+    processOpv();
+    processInst();
+    processPcal();
 
     if (!g_limitsLoaded && millis() - g_limitsTriedAt > 5000) { g_limitsTriedAt = millis(); loadLimits(); }
     if (g_cfgLoadRequested) { g_cfgLoadRequested = false; loadConfig(); }
@@ -851,8 +1182,16 @@ void net_machine_wifi(const char* ssid, const char* pass) {
   snprintf(g_nextPass, sizeof(g_nextPass), "%s", pass);
   g_mwState = MW_SENDING;
   g_mwMessage[0] = 0;
-  unlock();
   g_mwRequested = true;
+  unlock();
+}
+
+bool net_machine_wifi_cancel() {
+  lock();
+  const bool waiting = g_mwRequested;
+  if (waiting) { g_mwRequested = false; g_mwState = MW_IDLE; g_nextSsid[0] = 0; g_nextPass[0] = 0; }
+  unlock();
+  return waiting;
 }
 
 int net_machine_wifi_status(uint32_t* tryId, char* message, size_t n) {
@@ -900,9 +1239,9 @@ bool net_get_data(MachineData& out) {
 static void queueCmd(uint8_t kind, const char* name, int delta) {
   Cmd c;
   c.kind = kind;
-  strncpy(c.name, name, sizeof(c.name) - 1);
-  c.name[sizeof(c.name) - 1] = 0;
+  copyText(c.name, sizeof(c.name), name);
   c.delta = delta;
+  c.queuedMs = millis();
   xQueueSend(g_cmdQ, &c, 0);                    // drops if the queue is full
 }
 
@@ -938,30 +1277,20 @@ int  net_save_status()       { return g_saveStatus; }
 void net_clear_save_status() { g_saveStatus = 0; }
 int  net_link_state()        { return g_link; }
 
-// bytes as "4.8 KB", or "off" when that job is not running
-static void kb1(int32_t b, char* out, size_t n) {
-  if (b < 0) snprintf(out, n, "off");
-  else snprintf(out, n, "%.1f KB", b / 1024.0f);
-}
-
-// two lines: the versions, addresses and signal, then the machine's memory readings
+// one line: the versions, addresses and signal (the whole info bar since V1.4.6)
 void net_info(char* buf, size_t n) {
   String me = WiFi.localIP().toString();
-  String mc = g_haveIp ? g_ip.toString() : String("not found");
   lock();
   MachineData d = g_data;
+  const bool haveIp = g_haveIp;
+  const IPAddress ip = g_ip;
   unlock();
-  int k = snprintf(buf, n, "Screen %s (%s)   Machine %s (%s)   Wi-Fi %d dBm",
-                   SCREEN_VERSION, me.c_str(), d.machineVersion[0] ? d.machineVersion : "?", mc.c_str(),
-                   (int)WiFi.RSSI());
-  if (d.memFree >= 0 && k > 0 && (size_t)k < n) {
-    char sl[16], ss[16], sc[16];
-    kb1(d.stackLoop, sl, sizeof(sl));
-    kb1(d.stackScale, ss, sizeof(ss));
-    kb1(d.stackLoadCell, sc, sizeof(sc));
-    snprintf(buf + k, n - k, "\nMachine memory %ld KB free, lowest %ld KB   Spare stack: loop %s, scale %s, load cell %s",
-             (long)(d.memFree / 1024), (long)(d.memLowest / 1024), sl, ss, sc);
-  }
+  String mc = haveIp ? ip.toString() : String("not found");
+  // The machine's memory line was taken off (Skorch, 2026-12-18): the machine warns by itself (H7),
+  // and its web page still shows the numbers.
+  snprintf(buf, n, "Screen %s (%s)   Machine %s (%s)   Wi-Fi %d dBm",
+           SCREEN_VERSION, me.c_str(), d.machineVersion[0] ? d.machineVersion : "?", mc.c_str(),
+           (int)WiFi.RSSI());
 }
 
 void net_pause(bool p) { g_paused = p; }
@@ -979,8 +1308,7 @@ bool net_get_profile_list(ProfileList& out, uint32_t lastVersion) {
 
 void net_request_profile(const char* name) {
   lock();
-  strncpy(g_profGetName, name, PROFILE_NAME_MAX);
-  g_profGetName[PROFILE_NAME_MAX] = 0;
+  copyText(g_profGetName, sizeof(g_profGetName), name);
   unlock();
   g_profGetReq = true;
 }
@@ -995,7 +1323,7 @@ bool net_get_profile(ProfileData& out, uint32_t& version) {
 
 static void startOp(int op, const char* name) {
   lock();
-  if (name) { strncpy(g_profOpName, name, PROFILE_NAME_MAX); g_profOpName[PROFILE_NAME_MAX] = 0; }
+  if (name) copyText(g_profOpName, sizeof(g_profOpName), name);
   g_profStatus = PROF_BUSY;
   g_profMessage[0] = 0;
   unlock();
@@ -1012,7 +1340,7 @@ void net_select_profile(const char* name) { startOp(OP_SELECT, name); }
 int net_profile_status(char* message, size_t n) {
   lock();
   int s = g_profStatus;
-  if (message && n) { strncpy(message, g_profMessage, n - 1); message[n - 1] = 0; }
+  if (message && n) copyText(message, n, g_profMessage);
   unlock();
   return s;
 }
@@ -1030,7 +1358,146 @@ void net_start_calibration(float knownWeightG) {
 int net_calibration_status(char* message, size_t n) {
   lock();
   int s = g_calState;
-  if (message && n) { strncpy(message, g_calMessage, n - 1); message[n - 1] = 0; }
+  if (message && n) copyText(message, n, g_calMessage);
+  unlock();
+  return s;
+}
+
+// ---- predicted weight tuning ----
+void net_predict_answer(float cupG, bool skip) {
+  lock();
+  g_predCupG = cupG;
+  g_predSkip = skip;
+  g_predState = PRED_SENDING;
+  unlock();
+  g_predReq = true;
+}
+
+int net_predict_status(int* shots, char* message, size_t n) {
+  lock();
+  const int s = g_predState;
+  if (shots) *shots = g_predShots;
+  if (message && n) copyText(message, n, g_predMessage);
+  unlock();
+  return s;
+}
+
+void net_predict_clear() { lock(); g_predState = PRED_IDLE; unlock(); }
+
+// ---- the OPV check ----
+void net_inst_watch(bool on) {
+  if (on && !g_instWatch) { lock(); g_inst = InstState(); unlock(); g_instLastPoll = 0; }
+  g_instWatch = on;
+}
+
+bool net_inst_get(InstState& out) {
+  lock();
+  out = g_inst;
+  unlock();
+  return out.valid;
+}
+
+int net_inst_rows(int from, int16_t* t, int16_t* v10, int max) {
+  lock();
+  int n = 0;
+  for (int i = from; i < g_inst.rowCount && n < max; i++, n++) { t[n] = g_instT[i]; v10[n] = g_instV[i]; }
+  unlock();
+  return n;
+}
+
+void net_inst_post(const char* action) {
+  lock();
+  copyText(g_instPostAction, sizeof(g_instPostAction), action);
+  g_instPostState = PRED_SENDING;
+  g_instPostMessage[0] = 0;
+  unlock();
+  g_instPostReq = true;
+}
+
+int net_inst_post_status(char* message, size_t n) {
+  lock();
+  snprintf(message, n, "%s", g_instPostMessage);
+  unlock();
+  return g_instPostState;
+}
+
+void net_opv_watch(bool on) {
+  if (on && !g_opvWatch) { lock(); g_opv = OpvState(); unlock(); g_opvLastPoll = 0; }
+  g_opvWatch = on;
+}
+
+bool net_opv_get(OpvState& out) {
+  lock();
+  out = g_opv;
+  unlock();
+  return out.valid;
+}
+
+int net_opv_rows(int from, int16_t* tDs, int16_t* bar10, int max) {
+  lock();
+  int n = 0;
+  if (g_opvT) for (int i = from; i < g_opv.rowCount && n < max; i++, n++) { tDs[n] = g_opvT[i]; bar10[n] = g_opvB[i]; }
+  unlock();
+  return n;
+}
+
+void net_opv_post(const char* json) {
+  lock();
+  copyText(g_opvPostJson, sizeof(g_opvPostJson), json);
+  g_opvPostState = PRED_SENDING;
+  g_opvPostMessage[0] = 0;
+  unlock();
+  g_opvPostReq = true;
+}
+
+int net_opv_post_status(char* message, size_t n) {
+  lock();
+  const int s = g_opvPostState;
+  if (message && n) copyText(message, n, g_opvPostMessage);
+  unlock();
+  return s;
+}
+
+// ---- calibrating predicted weight ----
+void net_tank_post(const char* json) { tankQueue(json, false); }
+void net_tank_size(float litres) {
+  char json[40];
+  snprintf(json, sizeof(json), "{\"tankLitres\":%.1f}", (double)litres);
+  tankQueue(json, true);
+}
+int net_tank_status(char* message, size_t n) {
+  lock();
+  const int s = g_tankState;
+  if (message && n) copyText(message, n, g_tankMessage);
+  unlock();
+  return s;
+}
+
+void net_pcal_watch(bool on) {
+  if (on && !g_pcalWatch) { lock(); g_pcal = CalState(); unlock(); g_pcalLastPoll = 0; }
+  g_pcalWatch = on;
+}
+
+bool net_pcal_get(CalState& out) {
+  lock();
+  out = g_pcal;
+  unlock();
+  return out.valid;
+}
+
+void net_pcal_post(const char* json) {
+  lock();
+  copyText(g_pcalPostJson, sizeof(g_pcalPostJson), json);
+  g_pcalPostState = PRED_SENDING;
+  g_pcalPostMessage[0] = 0;
+  unlock();
+  g_pcalPostReq = true;
+}
+
+int net_pcal_post_status(char* message, size_t n) {
+  lock();
+  const int s = g_pcalPostState;
+  if (message && n) copyText(message, n, g_pcalPostMessage);
   unlock();
   return s;
 }

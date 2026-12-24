@@ -1,0 +1,299 @@
+// The scenes: every page and card of the touchscreen, with the real buttons pressed. See tests/README.md.
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <fstream>
+#include <sstream>
+
+#include <algorithm>
+
+#include "Arduino.h"
+#include "fake_net.h"
+#include "lvgl.h"
+#include "preview.h"
+#include "screen_discreet_ui.h"
+
+using namespace fake;
+
+template <size_t N> static void put(char (&out)[N], const char* s) { snprintf(out, N, "%s", s); }
+
+static AlertInfo alert(uint32_t id, int kind, int number, const char* code, const char* title, const char* advice) {
+  AlertInfo a;
+  a.id = id; a.kind = kind; a.number = number;
+  put(a.code, code); put(a.title, title); put(a.advice, advice);
+  return a;
+}
+static void raise(const AlertInfo& a) {
+  if (a.kind == ALERT_ERROR) alerts.active[alerts.activeCount++] = a;
+  alerts.events[alerts.eventCount++] = a;
+  alerts.lastId = a.id;
+  alerts.seq++;
+}
+
+// a real logged shot, as the machine would report it
+static bool playShot(const char* csv, float untilS, float startTempC = 90.0f) {
+  std::ifstream in(csv);
+  std::string line;
+  const uint32_t t0 = millis();
+  bool any = false;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#' || line[0] == 's') continue;
+    std::stringstream ss(line); std::string v; std::vector<float> n;
+    while (std::getline(ss, v, ',')) n.push_back(strtof(v.c_str(), nullptr));
+    if (n.size() < 6 || n[0] > untilS) break;
+    if (!any) { data.brewOn = data.shotRunning = true; any = true; }
+    data.actime = (int)n[0];
+    data.pumppower = (int)n[1];
+    data.pressure = n[2];
+    data.weight = data.weightSource == 3 ? n[5] : n[3];
+    data.temp = startTempC - 1.6f * sinf(std::min(n[0], 26.0f) / 26.0f * 3.1416f);   // the logs have no temperature: a typical dip
+    const uint32_t due = t0 + (uint32_t)(n[0] * 1000);
+    if (due > millis()) run(due - millis());
+  }
+  if (!any) check(false, "the logged shot has readings");
+  return any;
+}
+
+void sceneSetup() { reset(); }
+
+static void openAdvanced() { tap("Settings"); tap("ADVANCED"); }
+
+// a shot on the scale, 20 s in, as the machine last reported it
+static void midShot() {
+  data.brewOn = data.shotRunning = true; data.actime = 20; data.pressure = 8.9f; data.pumppower = 178; data.weight = 21.4f; data.scaleOn = true; data.weightSource = 2; data.targetweight = 36; data.weightoffset = 1;
+  run(1500);
+}
+// the points of the weight line on the Brew page's graph, left to right, in tenths of a gram
+static std::vector<int> weightLine() {
+  std::vector<int> out;
+  std::function<void(lv_obj_t*)> look = [&](lv_obj_t* o) {
+    if (lv_obj_check_type(o, &lv_chart_class))
+      for (lv_chart_series_t* s = lv_chart_get_series_next(o, nullptr); s; s = lv_chart_get_series_next(o, s)) {
+        if (s->color.full != lv_color_hex(0x43A047).full) continue;
+        const int n = lv_chart_get_point_count(o), start = lv_chart_get_x_start_point(o, s); const lv_coord_t* y = lv_chart_get_y_array(o, s);
+        for (int i = 0; i < n; i++) if (y[(start + i) % n] != LV_CHART_POINT_NONE) out.push_back(y[(start + i) % n]);
+      }
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(o); i++) look(lv_obj_get_child(o, i));
+  };
+  look(lv_scr_act());
+  return out;
+}
+static bool noJumps(const std::vector<int>& w, int most) { for (size_t i = 1; i < w.size(); i++) if (abs(w[i] - w[i - 1]) > most) return false; return !w.empty() && w[0] <= 30; }
+// the install test's steps: the first `passed` pressures have held, and the temperatures are waiting
+static void instSteps(int passed) {
+  const float held[] = {3.1f, 4.1f, 5.2f, 6.0f, 7.1f, 8.0f, 9.0f, 10.1f}, c[] = {40, 60, 80, 90};
+  inst.barCount = 8; for (int i = 0; i < 8; i++) { inst.bars[i].bar = 3.0f + i; inst.bars[i].held = i < passed ? held[i] : 0; }
+  inst.tempCount = 4; for (int i = 0; i < 4; i++) inst.temps[i].c = c[i];
+}
+
+static void opvLog(const char* csv) {
+  std::ifstream in(csv);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#' || line[0] == 's') continue;
+    float t = 0, p = 0, b = 0;
+    if (sscanf(line.c_str(), "%f,%f,%f", &t, &p, &b) == 3) opvRows.push_back({(int16_t)lroundf(t * 10), (int16_t)lroundf(b * 10)});
+  }
+}
+
+static const char* kForgotten = "Brew switch not turned on: the test has been reset. Tap START again";
+
+const std::vector<Scene> kScenes = {
+  // ---- the Brew page ----
+  {"brew_idle", [] { data.temp = 90; data.weight = -0.04f; picture("brew_idle"); check(shows("0.0 g") && !shows("-0.0"), "an empty scale reads 0.0, not -0.0"); }},
+#ifndef OLD_SCREEN
+  {"brew_idle_no_tank", [] { data.tankOn = false; data.tankSizeL = 0; picture("brew_idle_no_tank"); }},
+#endif
+  {"brew_shot", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 24); picture("brew_shot"); check(weightLine().size() > 30 && noJumps(weightLine(), 40), "a real shot: the weight line is drawn"); }},
+  {"readme_brew", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 31); picture("readme_brew"); }},   // the README's picture
+  {"brew_shot_end", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 60); data.brewOn = data.shotRunning = false; data.pressure = 0; picture("brew_shot_end"); }},
+  {"brew_profile_shot", [] {
+     put(data.profileName, "Lever 9 to 6"); data.profileSteps = 4;
+     playShot(SHOT_LOGS "/shotlog_9.csv", 20);
+     data.profileStep = 3; data.profileTargetBar = 8.4f; picture("brew_profile_shot"); }},
+  {"brew_predicted", [] { data.weightSource = 3; playShot(SHOT_LOGS "/shotlog_13.csv", 18); picture("brew_predicted"); check(weightLine().size() > 20 && noJumps(weightLine(), 40), "predicted weight: the weight line is drawn"); }},
+#ifndef OLD_SCREEN
+  {"brew_pid_only", [] { data.pidOnly = true; data.tankOn = false; data.pumppower = 255; picture("brew_pid_only"); }},
+#endif
+  {"brew_steaming", [] { data.steaming = true; data.temp = 134.6f; data.setpoint = 135; picture("brew_steaming"); }},
+  {"brew_tare", [] {
+     tap("TARE"); check(sentHas("command tare"), "TARE is sent"); check(shows("TARED"), "and says TARED");
+     sent.clear(); run(1500); data.brewOn = true; run(300); tap("TARE");
+     check(!sentHas("tare"), "during a shot TARE is not sent"); check(shows("NOT NOW"), "and says NOT NOW"); picture("brew_tare_not_now"); }},
+  {"flush", [] { tap("FLUSH"); check(sentHas("command flushOn"), "FLUSH is sent"); data.flushMode = true; picture("flush_waiting_or_on"); data.brewOn = true; data.actime = 4; data.pressure = 2.1f; picture("flush_running"); }},
+
+#ifndef OLD_SCREEN
+  // ---- the water tank ----
+  {"tank_question", [] {
+     data.brewOn = true; data.tankAsk = true; data.tankLeftL = 0.2f; picture("tank_question");
+     tap("1/2"); check(sentHas("tank {\"action\":\"left\",\"part\":0.5}"), "1/2 tells the machine half is left");
+     data.tankAsk = false; picture("tank_question_answered"); }},
+  {"tank_question_continue", [] { data.brewOn = true; data.tankAsk = true; run(300); tap("CONTINUE WITH SHOT"); check(sentHas("tank {\"action\":\"continue\"}"), "CONTINUE is sent"); check(!shows("CHECK THE WATER TANK"), "the card goes at once"); }},
+  {"tank_question_cancel", [] { data.brewOn = true; data.tankAsk = true; run(300); tap("CANCEL SHOT"); check(sentHas("tank {\"action\":\"cancel\"}"), "CANCEL is sent"); data.tankAsk = false; picture("tank_cancelled"); }},
+  {"tank_question_over_size", [] {   // the question must never open behind another tank card
+     openAdvanced(); tap("CONFIGURE TANK SIZE"); check(shows("WATER TANK SIZE"), "the size card is open");
+     data.brewOn = true; data.tankAsk = true; run(300); check(shows("CHECK THE WATER TANK"), "the question comes to the front"); }},
+  {"tank_refilled", [] {
+     tap("TANK\nREFILLED"); picture("tank_refilled"); check(!sentHas("refilled"), "nothing is sent before the YES");
+     tap("CANCEL"); check(!sentHas("refilled") && !shows("TANK REFILLED?"), "CANCEL changes nothing");
+     tap("TANK\nREFILLED"); tap("YES, THE TANK IS FULL"); check(sentHas("tank {\"action\":\"refilled\"}"), "YES is sent"); }},
+  {"tank_size", [] {
+     openAdvanced(); tap("CONFIGURE TANK SIZE"); picture("tank_size");
+     tap(LV_SYMBOL_PLUS); tap(LV_SYMBOL_PLUS); check(shows("2.3 l"), "+ twice: 2.3 l"); tap("SAVE"); check(sentHas("tank size 2.3"), "SAVE sends 2.3");
+     run(300); picture("tank_size_saved"); hold(LV_SYMBOL_MINUS, 6000); check(shows("0.0 l"), "held down it goes to 0"); tap("SAVE"); run(300); picture("tank_size_zero"); }},
+  {"tank_failed", [] { data.brewOn = true; data.tankAsk = true; run(300); nextFails = "Could not save it on the card"; tap("CONTINUE WITH SHOT"); data.tankAsk = false; run(300); picture("tank_failed"); }},
+
+#endif
+  // ---- the other questions before and after a shot ----
+  {"maintenance_question", [] { data.brewOn = true; data.maintAsk = true; put(data.profileName, "Maintenance"); picture("maintenance_question"); }},
+  {"cup_question", [] { run(1500); data.scaleOn = false; data.weightSource = 0; data.predictAsk = true; data.predictAskTargetG = 37.5f; picture("cup_question"); tap(LV_SYMBOL_PLUS); tap("SAVE"); check(sentHas("cup 37.6") || sentHas("cup 38"), "the weight is sent"); }},
+  {"cup_question_first", [] { run(1500); data.scaleOn = false; data.weightSource = 0; data.predictAsk = true; data.predictAskTargetG = 37.5f; data.learnDone = false; data.learnShots = 3; picture("cup_question_first"); }},
+  {"shot_weighed", [] { run(1500); data.reportPending = true; data.reportCupG = 36.7f; data.reportPredictedG = 37.5f; put(data.reportBy, "Bluetooth scale"); picture("shot_weighed"); }},
+  {"scale_problem", [] { data.brewOn = true; data.scaleWaiting = true;
+     raise(alert(1, ALERT_ERROR, 10, "E10", "Problem with the scale", "The scale would not settle at zero, or stopped answering, so the pump is waiting. Turn off the brew switch and check the scale, or continue the shot (with predicted weight if it is switched on, otherwise no weight stop)."));
+     run(200); picture("scale_problem"); }},
+
+  // ---- errors ----
+  {"error_e2", [] { data.brewOn = true;
+     raise(alert(1, ALERT_ERROR, 2, "E2", "Too much pressure at the start", "The pressure went to about 12 bar in the first seconds of the shot, so it was stopped. Is a blind basket still in? If not, the brew solenoid did not open, or the pressure sensor is faulty. Check the solenoid, and the sensor plug and wiring."));
+     run(200); picture("error_e2"); }},
+  {"heads_up_h9", [] { raise(alert(1, ALERT_HEADS_UP, 9, "H9", "Brew switch was on at start-up", "The pump is waiting, so it can't start by itself. Turn the brew switch off, then on when you are ready.")); run(200); picture("heads_up_h9"); }},
+  {"good_news", [] { raise(alert(1, ALERT_GOOD_NEWS, 4, "", "Steam ready", "")); run(200); picture("good_news"); }},
+  {"offline", [] { data.online = false; link = NET_NO_MACHINE; run(6000); picture("offline"); }},
+  // the weight line (Skorch, 2026-12-24): real readings, where the cup weighs 257.6 g until the scale is zeroed. It drew a line to the top.
+  {"weight_line", [] {
+     data.weightSource = 2; data.targetweight = 36; data.weight = 257.6f; data.pressure = 0; run(2000);
+     data.brewOn = data.shotRunning = data.scaleHold = true; run(900); data.weight = 0.02f; run(900); data.scaleHold = false;
+     const float g[] = {0.05f, 0.02f, 0.06f, 0.33f, 2.55f, 5.13f, 8.12f, 11.8f, 15.7f, 21.3f, 25.3f, 30.8f, 35.6f};
+     for (int s = 0; s <= 12; s++) { data.actime = s; data.weight = g[s]; data.pressure = s < 8 ? 3 : 8.8f; run(1000); }
+     data.shotRunning = false; data.pressure = 0; for (float w : {39.1f, 42.5f, 44.0f}) { data.weight = w; run(700); } picture("weight_line");
+     std::vector<int> w = weightLine(); check(noJumps(w, 70) && w.size() > 20 && w.back() == 440, "the weight line starts at 0 and follows the coffee, with no line from the cup's weight");
+     data.brewOn = false; run(500); data.weight = 257.6f; data.actime = 0; data.brewOn = data.shotRunning = data.flushMode = true; data.weightStopOff = true; run(3000); data.actime = 40; run(1500);
+     check(weightLine().empty(), "a flush with the cup on: no weight line"); }},
+  {"weight_line_cup_slides", [] {
+     data.weightSource = 2; data.brewOn = data.shotRunning = data.scaleHold = true; data.weight = 120; run(700); data.weight = 0; run(600); data.scaleHold = false;
+     for (int s = 0; s <= 15; s++) { data.actime = s; data.weight = s < 8 ? 0 : (s - 7) * 1.6f; run(600); }
+     data.actime = 16; data.weight = -15.6f; data.weightStopOff = true; run(1500); data.weight = 300; run(600); data.actime = 18; data.weight = 18.1f; run(1500);
+     data.weight = 70; run(1000); data.weight = 21; run(1500); picture("weight_line_cup_slides");
+     check(noJumps(weightLine(), 60) && weightLine().back() == 210, "the cup slides off, comes back and is knocked: gaps, not lines to the bottom or the top"); }},
+  // contact lost during a shot (Skorch, 2026-12-24): it says the shot carries on, and whether it stops by itself
+  {"lost_shot", [] { midShot(); data.online = false; link = NET_NO_MACHINE; run(8000); picture("lost_shot");
+     check(shows("LOST CONTACT.  The shot is still running and will stop by itself at 36 g."), "with a weight stop: it stops by itself");
+     check(!shows("Machine not found"), "no pop-up over a running shot");
+     link = NET_WIFI_DOWN; run(20000); check(shows("will stop by itself at 36 g.") && !shows("NO WI-FI") && !shows("CHANGE WI-FI"), "the same while the screen looks for the machine on another Wi-Fi");
+     run(65000); check(!shows("LOST CONTACT") && shows("NO WI-FI"), "90 s on, no shot can still be running: the usual message");
+     data.online = true; link = NET_ONLINE; data.brewOn = data.shotRunning = false; run(1000); check(!shows("LOST CONTACT") && !shows("NO WI-FI"), "gone when the machine answers"); }},
+  {"lost_shot_by_hand", [] { midShot(); data.weightStopOff = true; run(500); data.online = false; link = NET_NO_MACHINE; run(1000); picture("lost_shot_by_hand");
+     check(shows("LOST CONTACT.  The shot is still running. Switch it off by hand."), "no weight stop: it says to switch it off");
+     data.weightStopOff = false; data.flushMode = true; run(300); check(shows("The flush is still running. Switch it off by hand."), "a flush never stops by itself"); }},
+  {"lost_after_shot", [] { midShot(); data.shotRunning = false; run(500); data.online = false; link = NET_NO_MACHINE; run(6000);
+     check(!shows("LOST CONTACT") && shows("can't reach the coffee machine") && shows("Machine not found"), "a finished shot, the brew switch still on: the usual message"); }},
+  {"no_wifi", [] { data.online = false; link = NET_NO_WIFI_SET; wifiSaved = false; run(1500); networks = {{"Home Wi-Fi", -48, false}, {"Discreet Coffee", -55, false}, {"Next door", -78, false}, {"Cafe guest", -83, true}}; run(1500); picture("no_wifi"); }},
+
+  // ---- Controls, Settings and the pages behind it ----
+  {"controls", [] { tap("Controls"); picture("controls"); }},
+  {"controls_profile", [] { put(data.profileName, "Lever 9 to 6"); tap("Controls"); picture("controls_profile"); }},
+  {"settings", [] { tap("Settings"); picture("settings"); }},
+  {"pid", [] { tap("Settings"); tap("PID"); picture("pid"); }},
+  {"advanced", [] { data.predictOnNow = data.learning = data.learnDone = false; data.learnShots = 0; config.predictOn = config.logShots = false; config.version++; run(100); openAdvanced(); run(300); picture("advanced"); }},   // as on a new machine
+  {"advanced_learning", [] { data.learnDone = false; data.learnShots = 3; openAdvanced(); picture("advanced_learning"); }},
+
+#ifndef OLD_SCREEN
+  // ---- the OPV test ----
+  {"opv", [] {
+     openAdvanced(); tap("TEST OPV"); run(300); picture("opv_known");
+     tap("START"); check(sentHas("opv {\"action\":\"start\""), "START is sent"); opv.armed = true; run(4500); picture("opv_armed");
+     opv.armed = false; opv.forgotten = true; put(opv.message, kForgotten); run(300); check(shows("the test has been reset"), "reset after 10 s: it says so"); picture("opv_forgotten"); }},
+#endif
+  {"opv_not_sure", [] {
+     openAdvanced(); tap("TEST OPV"); run(300); tap("NOT SURE"); picture("opv_not_sure");
+     sent.clear(); tap("WATER"); check(sent.empty(), "WATER does nothing before the pump climbs");
+     opv.known = false; opv.brewSwitchOn = true; put(opv.phase, "climb"); put(opv.message, "Climbing: tap WATER the moment water comes from the OPV's pipe"); opv.pressureBar = 9.2f; run(300); picture("opv_not_sure_climbing");
+     tap("WATER"); check(sentHas("\"action\":\"water\""), "WATER is sent once it climbs"); }},
+  {"opv_climbing", [] {
+     openAdvanced(); tap("TEST OPV"); run(300); opv.brewSwitchOn = true; put(opv.phase, "climb"); put(opv.message, "Climbing: watch the OPV's pipe"); opv.climbMs = 8031; opv.lineSlope = 2.34f; opv.lineAt0 = -16.41f; opv.targetBar = 13;
+     opvLog(SHOT_LOGS "/opvtest_18.csv"); while (!opvRows.empty() && opvRows.back().first > 120) opvRows.pop_back(); opv.pressureBar = 10.9f; run(300); picture("opv_climbing"); }},
+  {"opv_done", [] {
+     openAdvanced(); tap("TEST OPV"); run(300); put(opv.phase, "done"); put(opv.result, "target"); put(opv.message, "Pump stopped at 13.0 bar. Did you see water come out of the OPV's pipe?"); opv.climbMs = 8031; opv.stopMs = 12600; opv.lineSlope = 2.34f; opv.lineAt0 = -16.41f; opv.stopBar = 13;
+     opvLog(SHOT_LOGS "/opvtest_18.csv"); run(300); picture("opv_ask"); opv.answer = 1; run(300); picture("opv_result_yes"); }},
+
+#ifndef OLD_SCREEN
+  // ---- the pump test and learning ----
+  {"calibrate", [] {
+     openAdvanced(); tap("CALIBRATE", 0); run(300); picture("calibrate");
+     tap("START"); check(sentHas("pcal {\"action\":\"arm\"}"), "START is sent"); cal.armed = true; run(300); picture("calibrate_note"); run(5200); picture("calibrate_armed");
+     cal.armed = false; cal.forgotten = true; put(cal.message, kForgotten); run(300); check(shows("the test has been reset"), "reset after 10 s: it says so"); picture("calibrate_forgotten"); }},
+
+#endif
+  {"calibrate_save", [] {
+     openAdvanced(); tap("CALIBRATE", 0); run(300); sent.clear(); tap("SAVE PUMP TEST"); check(sent.empty(), "SAVE PUMP TEST does nothing with nothing measured");
+     cal.measured = 12; cal.flowOk = true; put(cal.phase, "done"); put(cal.message, "All done: brew switch off, and empty the jug"); run(300); picture("calibrate_measured");
+     tap("SAVE PUMP TEST"); check(sentHas("saveFlow"), "and is sent once the test is done"); }},
+  {"calibrate_new_numbers", [] { cal.retainG = 38; cal.highLossGPerS = 0; openAdvanced(); tap("CALIBRATE", 0); run(300); check(shows("38.0 g never reaches the cup."), "the one number it learns, in words"); picture("calibrate_new_numbers"); }},
+  // ---- the new install test ----
+  {"install", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); picture("install");
+     tap("START"); check(sentHas("install start"), "START is sent"); inst.running = true; put(inst.phase, "armed"); put(inst.message, "Test started. Now turn the brew switch on within 10 seconds, and leave it on"); run(300); picture("install_armed");
+     inst.running = false; put(inst.phase, "stopped"); put(inst.message, kForgotten); run(300); picture("install_forgotten"); }},
+  {"install_climbing", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; inst.brewSwitchOn = true; put(inst.phase, "climb"); put(inst.message, "Pump on, climbing to 7 bar"); inst.stepBar = 7; inst.pressureBar = 6.4f; inst.pumpPower = 162;
+     for (int i = 0; i < 90; i++) instRows.push_back({(int16_t)(i * 2), (int16_t)(i * 0.72f)});
+     instSteps(4); run(300); picture("install_climbing"); check(shows("OK, held 6.0") && shows("CLIMBING...") && !shows("OK, held 7"), "each pressure on its own: passed once it has held (Skorch, 2026-12-24)");
+     put(inst.phase, "hold"); run(300); check(shows("HOLDING...") && !shows("OK, held 7"), "reaching it is not enough"); instSteps(5); put(inst.phase, "climb"); run(300); check(shows("OK, held 7.1"), "after the hold it passes"); }},
+  {"install_pressure_failed", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); put(inst.phase, "failed"); put(inst.pressure, "failed"); instSteps(0);
+     put(inst.message, "The pressure kept climbing after the pump was stopped, from 3.1 to 4.2 bar. Turn the brew switch off now, then check the dimmer and its wiring."); run(300); picture("install_pressure_failed"); }},
+  {"install_opv", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; put(inst.phase, "heat"); put(inst.pressure, "warning"); put(inst.valve, "ok"); put(inst.message, "Heating to 60 C"); instSteps(6); inst.temps[0].seconds = 14; inst.step = 1; inst.heatGraph = true; inst.temperatureC = 51;
+     put(inst.warning, "The pressure stops at 8.6 bar, so you probably have a 9 bar OPV. Please check it: Discreet works best with a 12 bar OPV."); for (int i = 0; i < 30; i++) instRows.push_back({(int16_t)i, (int16_t)(245 + i * 9)});
+     run(300); picture("install_opv"); check(shows("NOT REACHED") && shows("OK, held 8.0"), "a 9 bar OPV: the first pressure it could not reach"); }},
+  {"install_switch_off", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; inst.brewSwitchOn = true; put(inst.phase, "switchOff"); put(inst.pressure, "ok"); put(inst.valve, "ok"); put(inst.message, "Pressure done. Now turn the brew switch off");
+     run(300); picture("install_switch_off"); tap("STOP THE TEST"); check(sentHas("install stop"), "the full-screen card can stop the test"); run(300);
+     inst.brewSwitchOn = false; put(inst.phase, "heat"); inst.heatGraph = true; run(300); picture("install_switch_off_gone"); }},
+  {"install_heating", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; put(inst.phase, "heat"); put(inst.pressure, "ok"); put(inst.valve, "ok"); put(inst.message, "Heating to 90 C"); inst.heatGraph = true; inst.temperatureC = 84.2f;
+     instSteps(8); const int s[] = {24, 41, 58, 0}; for (int i = 0; i < 4; i++) inst.temps[i].seconds = s[i];
+     inst.step = 3; for (int i = 0; i < 140; i++) instRows.push_back({(int16_t)i, (int16_t)(245 + i * 4.2f)});
+     run(300); picture("install_heating"); inst.step = 2; inst.temps[2].seconds = 0; run(300); picture("install_target_line"); }},   // the line is at 80 at once, with no new reading
+  {"install_passed", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); inst.running = true; put(inst.phase, "heat"); run(300); inst.running = false; put(inst.phase, "passed"); put(inst.pressure, "ok"); put(inst.valve, "ok"); put(inst.heater, "ok"); put(inst.message, "All tests passed"); run(300); picture("install_passed"); }},
+  {"install_longest_message", [] {
+     openAdvanced(); tap("NEW INSTALL"); run(300); put(inst.phase, "failed"); put(inst.pressure, "ok"); put(inst.valve, "failed"); instSteps(0);
+     put(inst.message, "The machine restarted when the 3-way valve clicked, because its power dipped. Check the power supply and its wiring, and that the valve relay has its own supply."); run(300); picture("install_longest_message"); }},
+
+  // ---- profiles ----
+  {"profiles", [] { put(list.selected, "Lever 9 to 6"); tap("Profiles"); run(300); picture("profiles"); }},
+  {"profile_editor", [] { tap("Profiles"); run(300); tap("Lever 9 to 6"); run(300); picture("profile_chosen"); tap("EDIT"); run(400); picture("profile_editor"); }},
+
+  // ---- everything in one go, as in a long day: every page and card opened once (the graphics memory) ----
+  {"everything", [] {
+     tap("Controls"); run(200); tap("Settings"); run(200); tap("PID"); run(200); openAdvanced(); run(200);
+#ifndef OLD_SCREEN
+     tap("CONFIGURE TANK SIZE"); run(200); tap("CLOSE");
+#endif
+     tap("TEST OPV"); run(300); opvLog(SHOT_LOGS "/opvtest_18.csv"); run(500); tap("CLOSE");
+     tap("CALIBRATE", 0); run(300); tap("CLOSE"); tap("NEW INSTALL"); run(300); for (int i = 0; i < 300; i++) instRows.push_back({(int16_t)(i * 2), (int16_t)(i / 4)}); run(500); tap("CLOSE");
+     tap("Profiles"); run(400); tap("Lever 9 to 6"); run(300); tap("EDIT"); run(400); tap("3 bar"); run(300); picture("everything_step_panel"); tap("DONE"); run(200);
+     tapAt(100, 125 + 0); run(300); picture("everything_keyboard"); }},
+  // ---- Wi-Fi ----
+  // MACHINE WI-FI: which Wi-Fi the machine has, and never waiting for ever (Skorch, 2026-12-23)
+  {"wifi_machine", [] {
+     networks = {{"Home Wi-Fi", -48, false}, {"Upstairs", -61, false}, {"Discreet Coffee", -55, false}, {"Cafe guest", -83, true}}; data.wifiMode = 0; put(data.wifiHome, "Home Wi-Fi");
+     tap("Settings"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(1500); check(shows("The machine is on Home Wi-Fi"), "SCREEN WI-FI says which Wi-Fi the machine is on"); picture("wifi_both_named");
+     tap("MACHINE WI-FI"); run(1500); check(shows("The machine is on Home Wi-Fi") && shows("The screen uses Home Wi-Fi"), "so does MACHINE WI-FI"); picture("wifi_machine");
+     mwStatus = MW_SENDING; tap("Cafe guest"); run(300); check(sentHas("machine wifi Cafe guest"), "the details are sent"); check(shows("Sending it to the machine"), "it says so");
+     data.online = false; run(5000); check(shows("Looking for the machine"), "after a few seconds it says it is looking for the machine"); check(shows("can't see the machine"), "and that it can't see it");
+     run(11000); check(sentHas("machine wifi cancelled") && shows("Not sent"), "after 15 s it gives up, says it was not sent, and takes it back"); picture("wifi_machine_not_sent");
+     data.online = true; mwStatus = MW_SENDING; tap("Cafe guest"); run(300); mwStatus = MW_SENT; data.wifiTryId = 1; data.wifiTryState = 1; put(data.wifiHome, "Cafe guest"); run(400); check(shows("The machine is joining Cafe guest"), "and it can be tried again"); picture("wifi_machine_joining"); }},
+  {"wifi_machine_own", [] {
+     networks = {{"Home Wi-Fi", -48, false}, {"Discreet Coffee", -55, false}}; data.wifiMode = 1; put(data.wifiReason, "cantJoin"); put(data.wifiHome, "Old router"); run(300); tap("OK");
+     tap("Settings"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(800); check(shows("The machine can't join Old router"), "on its own Wi-Fi: which one it is looking for"); picture("wifi_machine_own"); }},
+  {"wifi_long_names", [] {
+     networks = {{"Home Wi-Fi", -48, false}}; data.wifiMode = 1; put(data.wifiReason, "cantJoin"); put(data.wifiHome, "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"); run(300); tap("OK");
+     tap("Settings"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(800); picture("wifi_long_names"); }},
+  {"wifi", [] { networks = {{"Home Wi-Fi", -48, false}, {"Discreet Coffee", -55, false}, {"Next door", -78, false}, {"Cafe guest", -83, true}}; tap("Settings"); tap(LV_SYMBOL_WIFI "  WI-FI"); run(1500); picture("wifi"); tap("Next door"); run(400); picture("wifi_password"); }},
+  // ---- updating the screen ----
+  {"update", [] { ui_ota_show(64, "Receiving update - do not power off"); picture("update"); }},
+};

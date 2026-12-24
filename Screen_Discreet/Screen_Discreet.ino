@@ -2,13 +2,12 @@
 //  Discreet Coffee - touchscreen controller
 //  Waveshare ESP32-S3 7" (1024x600) + LVGL 8.4  -  full UI redesign
 //
-//  This replaces Screen_V1_4.ino. Everything else in the folder (rgb_lcd_port,
-//  gt911, touch, i2c, io_extension, esp_lv_adapter_arduino) stays as it is.
+//  The board's drivers (rgb_lcd_port, gt911, touch, i2c, io_extension and
+//  esp_lv_adapter_arduino) come from the "Screen Libs" library, not this folder.
 //  The Wi-Fi is chosen on the touchscreen at first start (no Wi-Fi details in the code).
 //  Other settings: screen_discreet_config.h.
 // ============================================================================
 #include <Arduino.h>
-#include <esp_log.h>
 
 #include "esp_lv_adapter_arduino.h"
 #include "screen_discreet_net.h"
