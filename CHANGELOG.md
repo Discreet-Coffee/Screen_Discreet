@@ -9,9 +9,9 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
-## V1.5.2 (2026-12-27) - built, not on a screen yet
+## V1.5.2 (2026-12-27) - flashed 2026-12-27
 
-**A steaming screen, with a graph of its own.** For machine V2.4.2, which works out by itself when steaming is over. V1.5.1 (below) is in here too: it was never on a screen.
+**A steaming screen, with a graph of its own.** For machine V2.4.2 or V2.4.3, which work out by themselves when steaming is over. V1.5.1 (below) is in here too: it was never on a screen on its own.
 
 - **STEAM opens a card over nearly the whole screen** (Skorch, 2026-12-27: "a mostly full screen message... saying steaming, and have a separate setpoint and current temp graph on that screen that scrolls"). It shows the temperature, the target, and a graph of both over the last two minutes, which goes on scrolling whether the card is up or not. It says what is going on: heating up, ready, or the steam valve is open. It also comes up when steam is switched on from a phone.
 - **CLOSE is always there.** It puts the machine back in brew mode, whatever it was doing.
@@ -22,9 +22,9 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 - The machine's messages at the top ("Steam ready" and the new ones) stay away while the card is up: it says the same.
 - **With an older machine** (before V2.4.2) the card comes up too, with its graph and CLOSE. It says to tap CLOSE when you have finished, because that machine can't tell.
 - **Tested on the PC:** 8 new scenes, one of them a whole session with the temperatures of Skorch's own steaming of 22 December. All 71 scenes pass, in light and dark mode, and the graphics memory is 37% at most (36% before). The whole story was also played with the real machine program on the virtual machine: STEAM, the brew switch, a purge, a jug, back to brew by itself, the flush, CLOSE, and ten minutes with nobody there.
-- **Not checked yet:** the real screen, and real steaming.
+- **On the real screen** (Skorch, 27 December): a whole session, with STEAMING FINISHED coming up by itself, and FLUSH until it said cool enough: it settled at the brew temperature. Not looked at yet: the brew switch in steam mode, and ten minutes with nobody steaming.
 
-## V1.5.1 (2026-12-27) - built, not on a screen yet
+## V1.5.1 (2026-12-27) - never flashed on its own, part of V1.5.2
 
 **After a shot the temperature keeps moving on the graph.** For machine V2.4.0, the same as V1.5.0.
 
