@@ -46,7 +46,8 @@ struct MachineData {
   bool     pidOnly = false;       // PID only: the machine heats, and the brew switch works the pump
   bool     maintAsk = false;      // a shot in Maintenance: the pump waits for maintenanceContinue or maintenanceCancel
   // the water tank (machine V2.4.0; older machines: not watched). Litres left by the machine's count, the tank's
-  // size (a setting, 0 = not watched), and a shot that waits because little is left (net_tank_post)
+  // size (a setting, 0 = not watched), and the question before a shot because little is left (net_tank_post). It stays open
+  // when the brew switch goes off, until it is answered (machine V2.4.6)
   bool     tankOn = false, tankAsk = false;
   float    tankLeftL = 0, tankSizeL = 0;
   bool     steaming = false;
@@ -215,7 +216,8 @@ void net_start_calibration(float knownWeightG);
 int  net_calibration_status(char* message, size_t n);   // CAL_..., and the machine's message
 
 // ---- the water tank (machine V2.4.0) ----
-// {"action":"refilled"}, {"action":"left","part":0.5}, {"action":"continue"} or {"action":"cancel"} go to /api/tank;
+// {"action":"continue","shots":3} (not empty yet, ask again in 3), {"action":"left","part":0} (it's empty),
+// {"action":"refilled"} or {"action":"cancel"} go to /api/tank;
 // its size is saved with the machine's settings.
 void net_tank_post(const char* json);
 void net_tank_size(float litres);

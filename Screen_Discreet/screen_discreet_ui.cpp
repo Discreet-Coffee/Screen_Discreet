@@ -429,7 +429,7 @@ static void steam_cb(lv_event_t *e) {
 #define FLUSH_WAIT_MS 8000
 static void note_show(const char *title, const char *text);
 // the water tank's buttons (tank_cb, with the cards further down)
-enum { TK_CONTINUE, TK_CANCEL, TK_EMPTY, TK_THIRD, TK_HALF, TK_TWO_THIRDS, TK_ASK_REFILLED, TK_NOT_REFILLED, TK_REFILLED, TK_SIZE_OPEN, TK_SIZE_SAVE, TK_SIZE_CLOSE };
+enum { TK_CANCEL, TK_REMIND_1, TK_REMIND_3 = TK_REMIND_1 + 2, TK_REMIND_5 = TK_REMIND_1 + 4, TK_EMPTY, TK_ASK_REFILLED, TK_NOT_REFILLED, TK_REFILLED, TK_SIZE_OPEN, TK_SIZE_SAVE, TK_SIZE_CLOSE };
 static void tank_cb(lv_event_t *e);
 static lv_obj_t *g_btnTank = NULL;
 static lv_obj_t *g_flushOv = NULL, *g_flushState = NULL, *g_flushTitle = NULL, *g_flushText = NULL, *g_flushTemp = NULL, *g_flushNote = NULL;
@@ -1597,13 +1597,16 @@ static void maint_tick(const MachineData &d, bool online) {
 
 // ---- the water tank (Skorch, V1.5.0 with machine V2.4.0) ----
 // No sensor: the machine counts the water since the last TANK REFILLED. With little left a shot waits, and this
-// asks the user to check the tank. The lower half teaches the count what is really left, which is only right if no
-// water was added since. TANK REFILLED asks on a full screen first, so a slip of the finger can't reset the count.
-static lv_obj_t *g_tankOv = NULL, *g_refillOv = NULL, *g_refillNow = NULL;
+// asks the user to look in the tank (Skorch's answers, V1.5.4): not empty yet, and when to ask again; it's empty,
+// which teaches the count; or refilled already. The card stays when the brew switch goes off, until it is answered.
+// TANK REFILLED asks on a full screen first, so a slip of the finger can't reset the count.
+static lv_obj_t *g_tankOv = NULL, *g_tankWhy = NULL, *g_tankCancel = NULL;
+static lv_obj_t *g_refillOv = NULL, *g_refillTitle = NULL, *g_refillText = NULL, *g_refillNow = NULL, *g_refillYes = NULL, *g_refillNo = NULL;
 static lv_obj_t *g_sizeOv = NULL, *g_sizeNow = NULL, *g_sizeVal = NULL, *g_sizeTune = NULL, *g_sizeMsg = NULL;
 static uint32_t  g_tankSentAt = 0;          // the old question is not shown again for a moment after an answer
 static float     g_sizeL = 0, g_tankSizeNow = 0;
 static bool      g_tankPosting = false, g_tankShared = false;
+static bool      g_tankAsking = false, g_tankWaits = false;   // the question is open; a shot is waiting for the answer
 static const char *g_tankDone = "";         // what the size card says once the machine has it
 
 static void size_show_value() {
@@ -1629,18 +1632,38 @@ static void tank_send(const char *json, const char *done) {
   net_tank_post(json);
 }
 
+// The full-screen question: after TANK REFILLED or I'VE REFILLED IT, or what to do next after IT'S EMPTY.
+static void refill_open(bool empty) {
+  set_text(g_refillTitle, empty ? "FILL THE TANK" : "TANK REFILLED?");
+  set_text(g_refillText, empty ? "Turn the brew switch off, and fill the tank to its MAX line.\nThen tell the machine, so that it counts from there." :
+                         g_tankWaits ? "Only confirm if you have just filled the tank to its MAX line.\nThe machine counts the water from there, and the shot starts." :
+                                       "Only confirm if you have just filled the tank to its MAX line.\nThe machine counts the water from there.");
+  set_text(g_refillYes, empty ? "THE TANK IS FULL NOW" : "YES, THE TANK IS FULL");
+  set_text(g_refillNo, empty ? "LATER" : "CANCEL");
+  set_shown(g_refillOv, true);
+}
+
 static void tank_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-  const char *thanks = "Thank you: the count is set right.";
-  switch ((int)(intptr_t)lv_event_get_user_data(e)) {
-    case TK_CONTINUE:     tank_send("{\"action\":\"continue\"}", ""); break;
-    case TK_CANCEL:       tank_send("{\"action\":\"cancel\"}", "");
-                          note_show("SHOT CANCELLED", "Turn the brew switch off, fill the tank, then tap TANK REFILLED on the Brew page."); break;
-    case TK_EMPTY:        tank_send("{\"action\":\"left\",\"part\":0}", thanks); break;
-    case TK_THIRD:        tank_send("{\"action\":\"left\",\"part\":0.3333}", thanks); break;
-    case TK_HALF:         tank_send("{\"action\":\"left\",\"part\":0.5}", thanks); break;
-    case TK_TWO_THIRDS:   tank_send("{\"action\":\"left\",\"part\":0.6667}", thanks); break;
-    case TK_ASK_REFILLED: set_shown(g_refillOv, true); break;
+  const int what = (int)(intptr_t)lv_event_get_user_data(e);
+  char json[48];
+  switch (what) {
+    case TK_REMIND_1:
+    case TK_REMIND_3:
+    case TK_REMIND_5:
+      snprintf(json, sizeof(json), "{\"action\":\"continue\",\"shots\":%d}", what - TK_REMIND_1 + 1);
+      tank_send(json, "");
+      break;
+    case TK_CANCEL:
+      tank_send("{\"action\":\"cancel\"}", "");
+      if (g_tankWaits) note_show("SHOT CANCELLED", "Turn the brew switch off. The next shot asks about the tank again.");
+      break;
+    case TK_EMPTY:
+      tank_send("{\"action\":\"left\",\"part\":0}", "");
+      set_shown(g_sizeOv, false);
+      refill_open(true);
+      break;
+    case TK_ASK_REFILLED: refill_open(false); break;
     case TK_NOT_REFILLED: set_shown(g_refillOv, false); break;
     case TK_REFILLED:     set_shown(g_refillOv, false); tank_send("{\"action\":\"refilled\"}", ""); break;
     case TK_SIZE_OPEN:
@@ -1678,36 +1701,37 @@ static void mk_rule(lv_obj_t *parent, int x, int y, int w) {
 static void tank_build() {
   // little water left: the pump waits
   g_tankOv = mk_overlay();
-  lv_obj_t *b = mk_card(g_tankOv, 112, 44, 800, 512);
+  lv_obj_t *b = mk_card(g_tankOv, 112, 72, 800, 456);
   lv_obj_set_pos(mk_label(b, "CHECK THE WATER TANK", FONT_L, C_AMBER), 28, 18);
-  mk_wrapped(b, "By the machine's count the water is low, so the pump is waiting. Please check the tank before the shot.", 28, 66, 744, FONT_M, C_TEXT);
-  mk_wrapped(b, "Filled it and not told the machine? Then the count is wrong: continue, and tap TANK REFILLED afterwards.", 28, 128, 744, FONT_S, C_DIM);
-  mk_btn(b, "CANCEL SHOT", 28, 182, 366, 88, C_RED, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_CANCEL);
-  mk_btn(b, "CONTINUE WITH SHOT", 406, 182, 366, 88, C_GREEN, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_CONTINUE);
-  mk_rule(b, 28, 292, 744);
-  lv_obj_set_pos(mk_label(b, "TUNING", FONT_S, C_DIM), 28, 306);
-  mk_wrapped(b, "A third or more still left, and NO water added since you last tapped TANK REFILLED? Tap how much: it learns "
-                "how fast your tank empties, and starts the shot. Less than a third left? Then the count is right: just continue.", 28, 332, 744, FONT_S, C_TEXT);
-  mk_btn(b, "1/3", 28, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_THIRD);
-  mk_btn(b, "1/2", 280, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_HALF);
-  mk_btn(b, "2/3", 532, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_TWO_THIRDS);
+  g_tankWhy = mk_wrapped(b, "", 28, 66, 744, FONT_M, C_TEXT);
+  lv_obj_set_pos(mk_label(b, "NOT EMPTY YET: MAKE THE SHOT, AND REMIND ME", FONT_S, C_DIM), 28, 112);
+  mk_btn(b, "NEXT SHOT", 28, 140, 240, 88, C_GREEN, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_REMIND_1);
+  mk_btn(b, "IN 3 SHOTS", 280, 140, 240, 88, C_GREEN, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_REMIND_3);
+  mk_btn(b, "IN 5 SHOTS", 532, 140, 240, 88, C_GREEN, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_REMIND_5);
+  mk_rule(b, 28, 250, 744);
+  mk_btn(b, "IT'S EMPTY", 28, 272, 240, 88, C_RED, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_EMPTY);
+  mk_btn(b, "I'VE REFILLED IT", 280, 272, 240, 88, C_BLUE, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_ASK_REFILLED);
+  g_tankCancel = btn_label(mk_btn(b, "CANCEL SHOT", 532, 272, 240, 88, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_CANCEL));
+  mk_wrapped(b, "IT'S EMPTY: as low as you want it. The machine learns how fast your tank empties.\n"
+                "Topped it up without telling the machine? Fill it, and tap I'VE REFILLED IT.", 28, 384, 744, FONT_S, C_DIM);
 
-  // TANK REFILLED: full screen, like flush mode
+  // TANK REFILLED, and what comes after IT'S EMPTY: full screen, like flush mode
   g_refillOv = mk_overlay();
   lv_obj_set_style_bg_color(g_refillOv, C_BG, 0);
   lv_obj_set_style_bg_opa(g_refillOv, LV_OPA_COVER, 0);
-  lv_obj_align(mk_label(g_refillOv, "TANK REFILLED?", FONT_XL, C_BLUE), LV_ALIGN_TOP_MID, 0, 80);
-  lv_obj_t *t = mk_label(g_refillOv, "Only confirm if you have just filled the tank to its MAX line.\nThe machine counts the water from there.", FONT_M, C_TEXT);
-  lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 164);
+  g_refillTitle = mk_label(g_refillOv, "", FONT_XL, C_BLUE);
+  lv_obj_align(g_refillTitle, LV_ALIGN_TOP_MID, 0, 80);
+  g_refillText = mk_label(g_refillOv, "", FONT_M, C_TEXT);
+  lv_obj_set_style_text_align(g_refillText, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(g_refillText, LV_ALIGN_TOP_MID, 0, 164);
   g_refillNow = mk_label(g_refillOv, "", FONT_S, C_DIM);
   lv_obj_set_width(g_refillNow, 800);
   lv_obj_set_style_text_align(g_refillNow, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_align(g_refillNow, LV_ALIGN_TOP_MID, 0, 252);
-  mk_btn(g_refillOv, "YES, THE TANK IS FULL", 252, 310, 520, 110, C_GREEN, C_WHITE, FONT_L, tank_cb, (void *)(intptr_t)TK_REFILLED);
-  mk_btn(g_refillOv, "CANCEL", 252, 440, 520, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_NOT_REFILLED);
+  g_refillYes = btn_label(mk_btn(g_refillOv, "", 252, 310, 520, 110, C_GREEN, C_WHITE, FONT_L, tank_cb, (void *)(intptr_t)TK_REFILLED));
+  g_refillNo  = btn_label(mk_btn(g_refillOv, "", 252, 440, 520, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_NOT_REFILLED));
 
-  // its size, and the same tuning at any time
+  // its size, and "it's empty" at any time
   g_sizeOv = mk_overlay();
   b = mk_card(g_sizeOv, 162, 22, 700, 556);
   lv_obj_set_pos(mk_label(b, "WATER TANK SIZE", FONT_S, C_DIM), 24, 16);
@@ -1724,13 +1748,10 @@ static void tank_build() {
   lv_obj_set_size(g_sizeTune, 652, 176);
   lv_obj_clear_flag(g_sizeTune, LV_OBJ_FLAG_SCROLLABLE);
   mk_rule(g_sizeTune, 0, 0, 652);
-  lv_obj_set_pos(mk_label(g_sizeTune, "TUNING", FONT_S, C_DIM), 0, 12);
-  mk_wrapped(g_sizeTune, "Did it warn too early, or run dry with no warning? If you have added NO water since you last tapped TANK REFILLED, "
-                         "tap how much is really left: it learns how fast your tank empties. Under a third, but not empty? Leave it: that is close enough.", 0, 34, 652, FONT_XS, C_TEXT);
-  mk_btn(g_sizeTune, "EMPTY", 0, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_EMPTY);
-  mk_btn(g_sizeTune, "1/3", 166, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_THIRD);
-  mk_btn(g_sizeTune, "1/2", 332, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_HALF);
-  mk_btn(g_sizeTune, "2/3", 498, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_TWO_THIRDS);
+  lv_obj_set_pos(mk_label(g_sizeTune, "EMPTY WITH NO WARNING?", FONT_S, C_DIM), 0, 12);
+  mk_wrapped(g_sizeTune, "Tap this before you fill it: the machine learns how fast your tank empties, and warns you in time from then on. "
+                         "Not if you have added water since you last tapped TANK REFILLED.", 0, 34, 652, FONT_XS, C_TEXT);
+  mk_btn(g_sizeTune, "IT'S EMPTY NOW", 0, 90, 320, 68, C_RED, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_EMPTY);
   g_sizeMsg = mk_wrapped(b, "", 24, 472, 460, FONT_S, C_AMBER);
   mk_btn(b, "CLOSE", 498, 484, 178, 56, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_SIZE_CLOSE);
 }
@@ -1748,11 +1769,16 @@ static void tank_tick(const MachineData &d, bool online) {
       if (lv_obj_has_flag(g_sizeOv, LV_OBJ_FLAG_HIDDEN)) note_show("WATER TANK", b); else set_text(g_sizeMsg, b);
     }
   }
-  if (online && d.tankAsk) {                                    // the question is never behind another tank card
+  if (online && d.tankAsk && !g_tankAsking) {                   // a new question is never behind another tank card
     set_shown(g_sizeOv, false);
     set_shown(g_refillOv, false);
   }
-  set_shown(g_tankOv, online && d.tankAsk && (!g_tankSentAt || lv_tick_elaps(g_tankSentAt) > 2000));
+  g_tankAsking = online && d.tankAsk;
+  g_tankWaits  = g_tankAsking && d.brewOn;
+  set_text(g_tankWhy, g_tankWaits ? "By the machine's count the water is low, so the pump is waiting. Please look in the tank."
+                                  : "By the machine's count the water is low. Please look in the tank.");
+  set_text(g_tankCancel, g_tankWaits ? "CANCEL SHOT" : "CLOSE");
+  set_shown(g_tankOv, g_tankAsking && lv_obj_has_flag(g_refillOv, LV_OBJ_FLAG_HIDDEN) && (!g_tankSentAt || lv_tick_elaps(g_tankSentAt) > 2000));
   if (d.tankOn) snprintf(b, sizeof(b), "About %.1f of %.1f litres left, by the machine's count.", (double)d.tankLeftL, (double)d.tankSizeL);
   else          snprintf(b, sizeof(b), "%s", d.tankSizeL > 0 ? "Not watched in PID only." : "Not watched: the size is 0.");
   set_text(g_refillNow, b);

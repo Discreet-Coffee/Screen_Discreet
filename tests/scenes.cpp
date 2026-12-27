@@ -185,22 +185,32 @@ const std::vector<Scene> kScenes = {
   // ---- the water tank ----
   {"tank_question", [] {
      data.brewOn = true; data.tankAsk = true; data.tankLeftL = 0.2f; picture("tank_question");
-     tap("1/2"); check(sentHas("tank {\"action\":\"left\",\"part\":0.5}"), "1/2 tells the machine half is left");
+     check(shows("so the pump is waiting") && shows("CANCEL SHOT") && !shows("1/3"), "a shot is waiting"); tap("IN 3 SHOTS"); check(sentHas("tank {\"action\":\"continue\",\"shots\":3}"), "not empty yet, remind me in 3 shots"); check(!shows("CHECK THE WATER TANK"), "the card goes at once");
      data.tankAsk = false; picture("tank_question_answered"); }},
-  {"tank_question_continue", [] { data.brewOn = true; data.tankAsk = true; run(300); tap("CONTINUE WITH SHOT"); check(sentHas("tank {\"action\":\"continue\"}"), "CONTINUE is sent"); check(!shows("CHECK THE WATER TANK"), "the card goes at once"); }},
+  {"tank_question_reminders", [] { data.brewOn = true; data.tankAsk = true; run(300); tap("NEXT SHOT"); check(sentHas("tank {\"action\":\"continue\",\"shots\":1}"), "remind me next shot"); run(3000); check(shows("CHECK THE WATER TANK"), "the machine did not hear it: the card is back"); tap("IN 5 SHOTS"); check(sentHas("tank {\"action\":\"continue\",\"shots\":5}"), "remind me in 5 shots"); }},
   {"tank_question_cancel", [] { data.brewOn = true; data.tankAsk = true; run(300); tap("CANCEL SHOT"); check(sentHas("tank {\"action\":\"cancel\"}"), "CANCEL is sent"); data.tankAsk = false; picture("tank_cancelled"); }},
+  {"tank_question_switch_off", [] {   // Skorch, 27 December 2026: he turned the brew switch off, and the card was gone before he could answer
+     data.brewOn = true; data.tankAsk = true; run(300); data.brewOn = false; run(5000); picture("tank_question_switch_off"); check(shows("CHECK THE WATER TANK") && !shows("pump is waiting") && shows("CLOSE") && !shows("CANCEL SHOT"), "the brew switch goes off: the card stays, and no shot is waiting");
+     tap("CLOSE"); check(sentHas("tank {\"action\":\"cancel\"}") && !shows("SHOT CANCELLED"), "CLOSE just closes it"); }},
+  {"tank_question_empty", [] {
+     data.brewOn = true; data.tankAsk = true; run(300); tap("IT'S EMPTY"); check(sentHas("tank {\"action\":\"left\",\"part\":0}"), "it's empty: the machine is told"); data.tankAsk = false; picture("tank_fill"); check(shows("FILL THE TANK") && shows("LATER") && !shows("CHECK THE WATER TANK"), "then it says what to do");
+     run(60000); check(shows("FILL THE TANK"), "and waits for the filling"); check(!sentHas("refilled"), "nothing is counted before it is full"); data.brewOn = false; tap("THE TANK IS FULL NOW"); check(sentHas("tank {\"action\":\"refilled\"}") && !shows("FILL THE TANK"), "full: counting from there"); }},
+  {"tank_question_refilled", [] {
+     data.brewOn = true; data.tankAsk = true; run(300); tap("I'VE REFILLED IT"); picture("tank_refilled_with_shot"); check(shows("TANK REFILLED?") && shows("and the shot starts") && !shows("CHECK THE WATER TANK") && !sentHas("refilled"), "filled already: it asks first, and says that the shot starts");
+     tap("CANCEL"); run(300); check(shows("CHECK THE WATER TANK"), "CANCEL: back to the question"); tap("I'VE REFILLED IT"); run(4000); check(shows("TANK REFILLED?"), "it stays while the question is open"); tap("YES, THE TANK IS FULL"); check(sentHas("tank {\"action\":\"refilled\"}"), "YES is sent"); }},
   {"tank_question_over_size", [] {   // the question must never open behind another tank card
      openAdvanced(); tap("CONFIGURE TANK SIZE"); check(shows("WATER TANK SIZE"), "the size card is open");
      data.brewOn = true; data.tankAsk = true; run(300); check(shows("CHECK THE WATER TANK"), "the question comes to the front"); }},
   {"tank_refilled", [] {
      tap("TANK\nREFILLED"); picture("tank_refilled"); check(!sentHas("refilled"), "nothing is sent before the YES");
-     tap("CANCEL"); check(!sentHas("refilled") && !shows("TANK REFILLED?"), "CANCEL changes nothing");
+     check(!shows("and the shot starts"), "no shot is waiting"); tap("CANCEL"); check(!sentHas("refilled") && !shows("TANK REFILLED?"), "CANCEL changes nothing");
      tap("TANK\nREFILLED"); tap("YES, THE TANK IS FULL"); check(sentHas("tank {\"action\":\"refilled\"}"), "YES is sent"); }},
   {"tank_size", [] {
      openAdvanced(); tap("CONFIGURE TANK SIZE"); picture("tank_size");
      tap(LV_SYMBOL_PLUS); tap(LV_SYMBOL_PLUS); check(shows("2.3 l"), "+ twice: 2.3 l"); tap("SAVE"); check(sentHas("tank size 2.3"), "SAVE sends 2.3");
      run(300); picture("tank_size_saved"); hold(LV_SYMBOL_MINUS, 6000); check(shows("0.0 l"), "held down it goes to 0"); tap("SAVE"); run(300); picture("tank_size_zero"); }},
-  {"tank_failed", [] { data.brewOn = true; data.tankAsk = true; run(300); nextFails = "Could not save it on the card"; tap("CONTINUE WITH SHOT"); data.tankAsk = false; run(300); picture("tank_failed"); }},
+  {"tank_size_empty", [] { openAdvanced(); tap("CONFIGURE TANK SIZE"); tap("IT'S EMPTY NOW"); check(sentHas("tank {\"action\":\"left\",\"part\":0}") && shows("FILL THE TANK") && !shows("WATER TANK SIZE"), "it ran dry with no warning: told, and then what to do"); tap("LATER"); check(!shows("FILL THE TANK") && !sentHas("refilled"), "LATER"); }},
+  {"tank_failed", [] { data.brewOn = true; data.tankAsk = true; run(300); nextFails = "Could not save it on the card"; tap("NEXT SHOT"); data.tankAsk = false; run(300); picture("tank_failed"); }},
 
 #endif
   // ---- the other questions before and after a shot ----

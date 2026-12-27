@@ -9,6 +9,17 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.5.4 (2026-12-27) - flashed 2026-12-27
+
+**New answers to the water tank question.** For machine V2.4.6. With V2.4.0 to V2.4.5 every NOT EMPTY YET button reminds at the next shot.
+
+- **NOT EMPTY YET: NEXT SHOT, IN 3 SHOTS or IN 5 SHOTS** makes the shot and asks again then (Skorch, 2026-12-27). 1/3, 1/2 and 2/3 are gone: nobody can judge that by eye.
+- **IT'S EMPTY** calls the shot off and teaches the machine how fast the tank empties. Then a full screen says to fill the tank, with THE TANK IS FULL NOW or LATER.
+- **I'VE REFILLED IT** is for a tank that was filled without telling the machine. It asks first, then the shot starts.
+- **The card stays when the brew switch goes off**, until it is answered. CANCEL SHOT is CLOSE then.
+- CONFIGURE TANK SIZE has IT'S EMPTY NOW, for a tank that ran dry with no warning.
+- **Tested on the PC:** 75 scenes (4 new), light and dark, and the whole tank story with the real machine program. It is on the real screen; **not looked at there yet:** the card itself.
+
 ## V1.5.3 (2026-12-27) - flashed 2026-12-27
 
 **The steaming screen's graph shows the boiler pressure too.** For machine V2.4.4; with older ones the graph is as it was.
