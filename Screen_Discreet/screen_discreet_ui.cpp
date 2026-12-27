@@ -432,7 +432,11 @@ static void note_show(const char *title, const char *text);
 enum { TK_CONTINUE, TK_CANCEL, TK_EMPTY, TK_THIRD, TK_HALF, TK_TWO_THIRDS, TK_ASK_REFILLED, TK_NOT_REFILLED, TK_REFILLED, TK_SIZE_OPEN, TK_SIZE_SAVE, TK_SIZE_CLOSE };
 static void tank_cb(lv_event_t *e);
 static lv_obj_t *g_btnTank = NULL;
-static lv_obj_t *g_flushOv = NULL, *g_flushState = NULL, *g_flushTitle = NULL, *g_flushText = NULL;
+static lv_obj_t *g_flushOv = NULL, *g_flushState = NULL, *g_flushTitle = NULL, *g_flushText = NULL, *g_flushTemp = NULL, *g_flushNote = NULL;
+static bool      g_flushHot = false;     // it was too hot for coffee when this flush began (after steaming)
+// After steaming, enough water has gone through at this many degrees over the brew temperature: the reading keeps dropping after
+// the pump has stopped. (Skorch's machine, 22 December 2026: stopped at 108, and it settled at 95.)
+#define FLUSH_ENOUGH_C 15
 static uint32_t  g_flushTapAt = 0;       // the machine's answer is ignored for a moment after a tap
 static bool      g_flushWanted = false, g_flushWaiting = false;
 
@@ -444,8 +448,12 @@ static void flush_show(bool on) {
                                          : "Turn the brew switch on to flush the group head.\n"
                                            "The pump runs until you turn it off.\n"
                                            "No scale, no profile and no shot checks while this is on.");
-    if (g_flushWaiting) set_text(g_flushState, "");
-  }
+    if (g_flushWaiting) {
+      set_text(g_flushState, "");
+      set_text(g_flushTemp, "");
+      set_text(g_flushNote, "");
+    }
+  } else g_flushHot = false;
   set_shown(g_flushOv, on);
 }
 
@@ -475,14 +483,19 @@ static void flush_build() {
   lv_obj_set_style_radius(g_flushOv, 0, 0);
   lv_obj_clear_flag(g_flushOv, LV_OBJ_FLAG_SCROLLABLE);
   g_flushTitle = mk_label(g_flushOv, "", FONT_XL, C_BLUE);
-  lv_obj_align(g_flushTitle, LV_ALIGN_TOP_MID, 0, 90);
+  lv_obj_align(g_flushTitle, LV_ALIGN_TOP_MID, 0, 62);
   g_flushText = mk_label(g_flushOv, "", FONT_M, C_TEXT);
   lv_obj_set_style_text_align(g_flushText, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(g_flushText, LV_ALIGN_TOP_MID, 0, 180);
+  lv_obj_align(g_flushText, LV_ALIGN_TOP_MID, 0, 116);
+  g_flushTemp = mk_label(g_flushOv, "", FONT_L, C_TEXT);
+  lv_obj_align(g_flushTemp, LV_ALIGN_TOP_MID, 0, 204);
+  g_flushNote = mk_label(g_flushOv, "", FONT_M, C_TEXT);
+  lv_obj_set_style_text_align(g_flushNote, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(g_flushNote, LV_ALIGN_TOP_MID, 0, 246);
   g_flushState = mk_label(g_flushOv, "", FONT_L, C_AMBER);
   lv_obj_set_width(g_flushState, 600);
   lv_obj_set_style_text_align(g_flushState, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(g_flushState, LV_ALIGN_TOP_MID, 0, 310);
+  lv_obj_align(g_flushState, LV_ALIGN_TOP_MID, 0, 326);
   lv_obj_t *b = mk_btn(g_flushOv, "STOP FLUSH MODE", 0, 0, 420, 90, C_RED, C_WHITE, FONT_L, flush_stop_cb, NULL);
   lv_obj_align(b, LV_ALIGN_BOTTOM_MID, 0, -60);
   lv_obj_add_flag(g_flushOv, LV_OBJ_FLAG_HIDDEN);
@@ -504,6 +517,154 @@ static void flush_tick(const MachineData &d, bool online) {
   if (online && d.brewOn) snprintf(b, sizeof(b), "Flushing  %d s", d.actime);
   else                    snprintf(b, sizeof(b), "Brew switch off");
   set_text(g_flushState, b);
+  if (!online) return;
+  // the boiler: after steaming it is far too hot for coffee, and this is where it is cooled down (Skorch, 2026-12-27)
+  const float enough = (float)(d.setpoint + FLUSH_ENOUGH_C);
+  const bool hot = d.temp > enough;
+  if (hot) g_flushHot = true;
+  char n[160] = "";
+  if (hot)             snprintf(n, sizeof(n), "Steam and very hot water come out: keep your hands clear.\n"
+                                              "Flush until this is under %.0f" DEG "C. It keeps dropping after that.", (double)enough);
+  else if (g_flushHot) snprintf(n, sizeof(n), "Cool enough: turn the brew switch off.\nIt keeps dropping for about half a minute.");
+  snprintf(b, sizeof(b), "Boiler %.0f" DEG "C", (double)d.temp);
+  set_text(g_flushTemp, b);
+  set_fg(g_flushTemp, hot ? C_RED : g_flushHot ? C_GREEN : C_TEXT);
+  set_text(g_flushNote, n);
+}
+
+// ---- steaming (Skorch, V1.5.2 with machine V2.4.2): a card over nearly the whole screen while steam is on ----
+// With a graph of its own: the temperature and the set one, over the last two minutes. The machine finds out by itself when the
+// steam valve is open and when it is shut again, and then goes back to brew (its steam_watch.h). CLOSE is always there.
+static lv_obj_t *mk_overlay();
+#define STEAM_GRAPH_SECS 120
+#define STEAM_GRAPH_TOP  160             // C at the top of the graph; at the bottom 80, or 0 while something on it is colder
+static lv_obj_t *g_steamOv = NULL, *g_steamTitle, *g_steamText, *g_steamNow, *g_steamSet, *g_steamChart, *g_steamScale[5], *g_steamFlush, *g_steamClose;
+static lv_chart_series_t *g_steamSerT, *g_steamSerSet;
+static int      g_steamFrom = -1;        // the bottom of the graph now
+static uint32_t g_steamTapAt = 0;        // the machine's answer is ignored for a moment after a tap
+
+static void steam_close_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  net_send_command("steamOff");          // brew mode, whatever it was doing
+  g_steamTapAt = lv_tick_get();
+  set_shown(g_steamOv, false);
+}
+static void steam_flush_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  g_steamTapAt = lv_tick_get();
+  set_shown(g_steamOv, false);
+  flush_cb(e);                           // the same as FLUSH on the Brew page
+}
+
+static void steam_build() {
+  g_steamOv = mk_overlay();
+  lv_obj_t *c = mk_card(g_steamOv, 32, 24, 960, 552);
+  g_steamTitle = mk_label(c, "", FONT_L, C_RED);
+  lv_obj_set_pos(g_steamTitle, 28, 20);
+  g_steamText = mk_label(c, "", FONT_M, C_TEXT);
+  lv_label_set_long_mode(g_steamText, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_steamText, 660);
+  lv_obj_set_pos(g_steamText, 28, 62);
+  g_steamNow = mk_label(c, "", FONT_XL, C_TEXT);
+  lv_obj_align(g_steamNow, LV_ALIGN_TOP_RIGHT, -28, 20);
+  g_steamSet = mk_label(c, "", FONT_M, C_DIM);
+  lv_obj_align(g_steamSet, LV_ALIGN_TOP_RIGHT, -28, 62);
+
+  lv_obj_t *t = mk_label(c, "TEMPERATURE  " DEG "C  (light = target)", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 28, 112);
+  g_steamChart = lv_chart_create(c);
+  lv_obj_set_pos(g_steamChart, 64, 142);
+  lv_obj_set_size(g_steamChart, 868, 264);
+  lv_chart_set_type(g_steamChart, LV_CHART_TYPE_LINE);
+  lv_chart_set_point_count(g_steamChart, STEAM_GRAPH_SECS * 1000 / CHART_SAMPLE_MS);
+  lv_chart_set_div_line_count(g_steamChart, 5, 7);
+  lv_obj_set_style_bg_opa(g_steamChart, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(g_steamChart, 0, 0);
+  lv_obj_set_style_pad_all(g_steamChart, 0, 0);
+  lv_obj_set_style_line_color(g_steamChart, C_TRACK, LV_PART_MAIN);
+  lv_obj_set_style_line_width(g_steamChart, 3, LV_PART_ITEMS);
+  lv_obj_set_style_size(g_steamChart, 0, LV_PART_INDICATOR);              // lines, no dots
+  g_steamSerSet = lv_chart_add_series(g_steamChart, C_TEMPTARGET, LV_CHART_AXIS_PRIMARY_Y);
+  g_steamSerT   = lv_chart_add_series(g_steamChart, C_TEMPLINE, LV_CHART_AXIS_PRIMARY_Y);
+  lv_chart_set_all_value(g_steamChart, g_steamSerSet, LV_CHART_POINT_NONE);
+  lv_chart_set_all_value(g_steamChart, g_steamSerT, LV_CHART_POINT_NONE);
+  for (int i = 0; i < 5; i++) {
+    g_steamScale[i] = mk_label(c, "", FONT_XS, C_DIM);
+    lv_obj_set_width(g_steamScale[i], 40);
+    lv_obj_set_style_text_align(g_steamScale[i], LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(g_steamScale[i], 16, 142 + i * 66 - 8);
+  }
+  lv_obj_t *from = mk_label(c, "2 min ago", FONT_XS, C_DIM);
+  lv_obj_set_pos(from, 64, 412);
+  lv_obj_t *to = mk_label(c, "now", FONT_XS, C_DIM);
+  lv_obj_align(to, LV_ALIGN_TOP_RIGHT, -28, 412);
+
+  g_steamFlush = mk_btn(c, "FLUSH", 28, 440, 446, 88, C_BLUE, C_WHITE, FONT_L, steam_flush_cb, NULL);
+  g_steamClose = mk_btn(c, "CLOSE", 28, 440, 904, 88, C_BTN, C_TEXT, FONT_L, steam_close_cb, NULL);
+}
+
+// A point on its graph, twice a second whether the card is up or not: so it opens with the last two minutes on it.
+static void steam_point(const MachineData &d) {
+  const float t = d.temp < 0 ? 0 : d.temp > STEAM_GRAPH_TOP ? STEAM_GRAPH_TOP : d.temp;
+  lv_chart_set_next_value(g_steamChart, g_steamSerT, (lv_coord_t)lroundf(t * 10));
+  lv_chart_set_next_value(g_steamChart, g_steamSerSet, (lv_coord_t)(d.setpoint * 10));
+  bool cold = false;
+  lv_chart_series_t *sers[2] = {g_steamSerT, g_steamSerSet};
+  for (int s = 0; s < 2; s++) {
+    const lv_coord_t *y = lv_chart_get_y_array(g_steamChart, sers[s]);
+    for (int i = 0; i < lv_chart_get_point_count(g_steamChart); i++) cold = cold || (y[i] != LV_CHART_POINT_NONE && y[i] < 800);
+  }
+  const int from = cold ? 0 : 80;
+  if (from != g_steamFrom) {
+    g_steamFrom = from;
+    lv_chart_set_range(g_steamChart, LV_CHART_AXIS_PRIMARY_Y, from * 10, STEAM_GRAPH_TOP * 10);
+    for (int i = 0; i < 5; i++) {
+      char b[8];
+      snprintf(b, sizeof(b), "%d", STEAM_GRAPH_TOP - i * (STEAM_GRAPH_TOP - from) / 4);
+      set_text(g_steamScale[i], b);
+    }
+  }
+  lv_chart_refresh(g_steamChart);
+}
+
+static const char *steam_text(const MachineData &d, bool over) {
+  if (d.steamHold) return over ? "The brew switch is still on. Turn it off. (If you tap FLUSH now, the pump starts straight away.)"
+                               : "The brew switch is on, but the water is far too hot for coffee. Turn the switch off.";
+  switch (d.steamState) {
+    case STEAM_HEATING:   return "Heating up. It beeps once when it is ready.";
+    case STEAM_READY:     return d.steamByItself ? "Ready. Open the steam valve." : "Ready. Open the steam valve. Tap CLOSE when you have finished steaming.";
+    case STEAM_OPEN:      return "The steam valve is open. When you close it, the machine beeps and goes back to brew by itself.";
+    case STEAM_FINISHED:  return "Now flush the boiler with water: to cool it down before another shot, or to refill it before steaming again.";
+    case STEAM_TIMED_OUT: return "Nobody steamed for 10 minutes, so the machine went back to brew. Flush the boiler before a shot if it is still hot.";
+  }
+  return "";
+}
+
+static void steam_tick(const MachineData &d, bool online) {
+  // (tapped while a shot is still running: it waits until that is over)
+  const bool on = online && d.steamState != STEAM_OFF && !d.shotRunning && !g_flushWanted && (!g_steamTapAt || lv_tick_elaps(g_steamTapAt) > 2000);
+  if (on) {
+    const bool over = d.steamState == STEAM_FINISHED || d.steamState == STEAM_TIMED_OUT;
+    set_text(g_steamTitle, d.steamHold ? "THE PUMP STAYS OFF" : d.steamState == STEAM_FINISHED ? "STEAMING FINISHED" : over ? "STEAM SWITCHED OFF" : "STEAMING");
+    set_fg(g_steamTitle, d.steamHold || d.steamState == STEAM_TIMED_OUT ? C_AMBER : over ? C_GREEN : C_RED);
+    set_text(g_steamText, steam_text(d, over));
+    char b[32];
+    snprintf(b, sizeof(b), "%.1f" DEG "C", (double)d.temp);
+    set_text(g_steamNow, b);
+    snprintf(b, sizeof(b), "target %d" DEG "C", d.setpoint);
+    set_text(g_steamSet, b);
+    if (over == lv_obj_has_flag(g_steamFlush, LV_OBJ_FLAG_HIDDEN) || lv_obj_get_style_width(g_steamClose, 0) != (over ? 446 : 904)) {
+      set_shown(g_steamFlush, over);                       // FLUSH once it is over; CLOSE gives it the left half
+      lv_obj_set_pos(g_steamClose, over ? 486 : 28, 440);
+      lv_obj_set_width(g_steamClose, over ? 446 : 904);
+    }
+  }
+  set_shown(g_steamOv, on);
+}
+
+// The machine's messages that the card says already: steam ready, finished, the pump held, timed out.
+static bool steam_card_says(int goodNews) {
+  return (goodNews == 4 || goodNews == 7 || goodNews == 8 || goodNews == 9) && !lv_obj_has_flag(g_steamOv, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void show_page(int idx) {
@@ -3138,7 +3299,7 @@ static void alerts_machine_tick() {
       // an error that has already cleared (for example E1 ended by the brew switch) still pops up once
       snprintf(code, sizeof(code), "ERROR %s", e.code);
       popup_queue(e.id, code, e.title, e.advice, false);
-    } else {
+    } else if (e.kind != ALERT_GOOD_NEWS || !steam_card_says(e.number)) {
       message_queue(e);
     }
   }
@@ -3199,6 +3360,7 @@ static void ui_tick(lv_timer_t *t) {
   apply_limits();
   g_brewingNow = online && d.brewOn;
   flush_tick(d, online);
+  steam_tick(d, online);
   predict_tick(d, online);
   pw_learn_tick(d, online);
   opv_tick();
@@ -3258,7 +3420,7 @@ static void ui_tick(lv_timer_t *t) {
   // only when the switch goes from off to on. (It used to be guessed from the
   // timer, so a second or two without replies mid-shot wiped the graph.) While
   // the machine is out of reach, the last answer stands.
-  const bool shotActive = online ? d.brewOn : g_wasShot;
+  const bool shotActive = online ? d.brewOn && !d.steamHold : g_wasShot;   // (steam on: the switch starts nothing)
 
   if (online) {
     update_brew(d, shotActive);
@@ -3267,6 +3429,7 @@ static void ui_tick(lv_timer_t *t) {
     if (lv_tick_elaps(g_lastChartPush) >= CHART_SAMPLE_MS) {   // fixed rate, so the setting is in real seconds
       g_lastChartPush = lv_tick_get();
       push_chart(d, shotActive);
+      steam_point(d);
     }
     g_wasShot = shotActive;
   }
@@ -4728,6 +4891,7 @@ void ui_init() {
   lv_obj_add_event_cb(g_banner, banner_cb, LV_EVENT_CLICKED, NULL);
 
   flush_build();     // under the alert pop-ups, so an error still shows on top
+  steam_build();     // the same
   predict_build();   // the same: under the alerts
   opv_build();
   pwc_build();

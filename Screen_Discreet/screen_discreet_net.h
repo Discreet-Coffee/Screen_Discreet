@@ -22,6 +22,11 @@
 #include <stdint.h>
 #include <stddef.h>
 
+// Steaming (machine V2.4.2). An older machine only says that steam mode is on: there it goes no further than STEAM_READY.
+enum { STEAM_OFF, STEAM_HEATING, STEAM_READY,   // steam mode: on the way up; at steam heat with the steam valve shut
+       STEAM_OPEN,                              // the steam valve is open
+       STEAM_FINISHED, STEAM_TIMED_OUT };       // back in brew mode by itself: the valve was shut again; nobody steamed for 10 minutes
+
 struct MachineData {
   bool     online = false;      // true while polls are succeeding
   float    temp = 0, pressure = 0, weight = 0;
@@ -45,6 +50,9 @@ struct MachineData {
   bool     tankOn = false, tankAsk = false;
   float    tankLeftL = 0, tankSizeL = 0;
   bool     steaming = false;
+  int      steamState = STEAM_OFF;
+  bool     steamByItself = false; // the machine notices by itself when steaming is over (V2.4.2)
+  bool     steamHold = false;     // the brew switch went on while steam was on: the pump stays off until it is off again
   // predicted weight learning (machine V2.3.12, Skorch 2026-12-21): after a logged shot with no
   // scale the machine waits for what was in the cup (net_predict_answer); after one weighed by a
   // Bluetooth scale or the load cell it reports the weight against the prediction (OK = skip).

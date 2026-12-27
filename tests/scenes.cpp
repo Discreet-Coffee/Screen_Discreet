@@ -66,7 +66,7 @@ static void midShot() {
 }
 // a line on the Brew page's graph, by its colour, left to right: tenths of a bar or a gram, or the temperature's height (60 = the set one); -1 = no point
 static const uint32_t PRESSURE = 0x3AA7F5, WEIGHT = 0x43A047, TEMPERATURE = 0xE8462F;
-static std::vector<int> graphLine(uint32_t colour) {
+static std::vector<int> graphLine(uint32_t colour, lv_obj_t* where = lv_scr_act()) {
   std::vector<int> out;
   std::function<void(lv_obj_t*)> look = [&](lv_obj_t* o) {
     if (lv_obj_check_type(o, &lv_chart_class))
@@ -77,9 +77,26 @@ static std::vector<int> graphLine(uint32_t colour) {
       }
     for (uint32_t i = 0; i < lv_obj_get_child_cnt(o); i++) look(lv_obj_get_child(o, i));
   };
-  look(lv_scr_act());
+  look(where);
   return out;
 }
+// the steaming card's own graph: tenths of a degree
+static std::vector<int> steamLine(uint32_t colour) {
+  for (uint32_t i = 0; i < lv_obj_get_child_cnt(lv_layer_top()); i++) { lv_obj_t* o = lv_obj_get_child(lv_layer_top(), i); if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) continue; const auto l = graphLine(colour, o); if (!l.empty()) return l; }
+  return {};
+}
+// some visible text anywhere over the pages, the small message at the top included
+static bool anywhere(const char* part) {
+  bool yes = false;
+  std::function<void(lv_obj_t*)> look = [&](lv_obj_t* o) { if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return; if (lv_obj_check_type(o, &lv_label_class) && strstr(lv_label_get_text(o), part)) yes = true; for (uint32_t i = 0; i < lv_obj_get_child_cnt(o); i++) look(lv_obj_get_child(o, i)); };
+  look(lv_layer_top());
+  return yes;
+}
+// Skorch steaming on 22 December 2026, a reading about every 2.2 s from STEAM on: ready at 14, the valve open from about 21 to 41
+static const float kSteaming[] = {90.75, 93.75, 97, 102, 106.5, 109.75, 112.5, 116.25, 118.5, 121, 122.5, 124.75, 126, 128.25, 130.25, 132, 133.5, 135.25, 136.25, 137, 137, 135, 133, 131.75, 132.25, 133.5, 134.5,
+                                  134.75, 136, 135.75, 135.75, 134.75, 134.25, 133.5, 133.5, 133.75, 134.75, 135.25, 135.75, 136, 136.5, 137.25, 136.75, 136.5, 134.5, 132.5, 130.5, 128.5, 127.5, 126.75, 125};
+static void steamTemps(int from, int to) { for (int i = from; i < to; i++) { data.temp = kSteaming[i]; run(2200); } }
+static void steamMode(int state) { data.steamByItself = true; data.steamState = state; data.steaming = state == STEAM_HEATING || state == STEAM_READY || state == STEAM_OPEN; data.setpoint = data.steaming ? 135 : 93; }
 static std::vector<int> weightLine() { auto w = graphLine(WEIGHT); w.erase(std::remove(w.begin(), w.end(), -1), w.end()); return w; }   // only its points
 static bool noJumps(const std::vector<int>& w, int most) { for (size_t i = 1; i < w.size(); i++) if (abs(w[i] - w[i - 1]) > most) return false; return !w.empty() && w[0] <= 30; }
 // the install test's steps: the first `passed` pressures have held, and the temperatures are waiting
@@ -137,6 +154,34 @@ const std::vector<Scene> kScenes = {
   {"flush", [] { tap("FLUSH"); check(sentHas("command flushOn"), "FLUSH is sent"); data.flushMode = true; picture("flush_waiting_or_on"); data.brewOn = true; data.actime = 4; data.pressure = 2.1f; picture("flush_running"); }},
 
 #ifndef OLD_SCREEN
+  // ---- steaming (Skorch, 2026-12-27): a card over nearly the whole screen, with a graph of its own ----
+  {"steam", [] {
+     data.temp = 93; data.setpoint = 93; run(60000); tap("STEAM"); check(sentHas("command steamOn"), "STEAM is sent");
+     steamMode(STEAM_HEATING); steamTemps(0, 13); picture("steam_heating"); check(shows("STEAMING") && shows("Heating up") && shows("CLOSE") && !shows("FLUSH"), "on the way up: the card, CLOSE, and no FLUSH yet"); check(shows("126.0") && shows("target 135"), "the temperature and the target");
+     const auto t = steamLine(TEMPERATURE); check(t.size() == 240 && t[239] == 1260 && t[239 - 90] == 930, "its graph: the last two minutes, from before STEAM was tapped, and now");
+     steamTemps(13, 15); steamMode(STEAM_READY); raise(alert(1, ALERT_GOOD_NEWS, 4, "", "Steam ready", "")); steamTemps(15, 21); check(shows("Ready. Open the steam valve."), "ready"); check(!anywhere("Steam ready"), "the message at the top stays away: the card says it");
+     const auto t2 = steamLine(TEMPERATURE); check(t2 != t && t2.size() == 240 && t2[239] == 1370 && t2[239 - 60] < 1250, "the graph scrolls");
+     steamMode(STEAM_OPEN); steamTemps(21, 41); picture("steam_open"); check(shows("The steam valve is open") && shows("CLOSE") && !shows("FLUSH"), "steaming");
+     steamMode(STEAM_FINISHED); raise(alert(2, ALERT_GOOD_NEWS, 7, "", "Steaming finished: now flush the boiler", "")); steamTemps(41, 48); picture("steam_finished"); check(shows("STEAMING FINISHED") && shows("Now flush the boiler") && shows("FLUSH") && shows("CLOSE") && shows("target 93"), "over: FLUSH and CLOSE");
+     check(!anywhere("Steaming finished: now"), "and no second message on top");
+     tap("FLUSH"); check(sentHas("command flushOn") && !sentHas("command steamOff"), "FLUSH is sent"); check(shows("GETTING READY"), "and the flush screen comes at once"); data.steamState = STEAM_OFF; data.flushMode = true; steamTemps(48, 50);
+     picture("steam_flush_hot"); check(shows("FLUSH MODE ON") && shows("Boiler 127") && shows("until this is under 108"), "it shows how hot the boiler still is"); data.brewOn = true; const float cool[] = {116, 112, 108, 105, 102}; for (int i = 0; i < 5; i++) { data.temp = cool[i]; data.actime = 2 * i; data.pressure = 0.9f; data.pumppower = 255; run(2000); }
+     picture("steam_flush_enough"); check(shows("Cool enough") && shows("Boiler 102"), "and says when it is enough"); data.brewOn = false; run(300); tap("STOP FLUSH MODE"); data.flushMode = false; run(500); check(!shows("Boiler"), "back on the Brew page");
+     data.temp = 92; tap("FLUSH"); data.flushMode = true; run(500); check(shows("Boiler 92") && !shows("Cool enough") && !shows("under 108"), "an ordinary flush: the temperature, and no advice"); }},
+  {"steam_close", [] {
+     steamMode(STEAM_READY); data.temp = 134; run(500); check(shows("STEAMING"), "steam switched on from the phone: the card comes too"); tap("CLOSE"); check(sentHas("command steamOff"), "CLOSE sends BREW"); check(!shows("STEAMING"), "and the card goes at once");
+     run(3000); check(shows("STEAMING"), "the machine did not hear it: the card is back"); tap("CLOSE"); steamMode(STEAM_OFF); run(3000); check(!shows("STEAMING"), "it did: gone");
+     sent.clear(); steamMode(STEAM_FINISHED); run(500); tap("CLOSE"); check(sentHas("command steamOff") && !shows("FINISHED"), "CLOSE when it is over"); }},
+  {"steam_timed_out", [] { steamMode(STEAM_TIMED_OUT); data.temp = 135; picture("steam_timed_out"); check(shows("STEAM SWITCHED OFF") && shows("Nobody steamed for 10 minutes") && shows("FLUSH"), "nobody came"); }},
+  {"steam_brew_switch", [] {
+     steamMode(STEAM_READY); data.temp = 134; run(500); data.brewOn = data.steamHold = true; raise(alert(1, ALERT_GOOD_NEWS, 8, "", "Steam is on, so the pump stays off", "")); picture("steam_brew_switch"); check(shows("THE PUMP STAYS OFF") && shows("Turn the switch off") && shows("CLOSE"), "the brew switch goes on: why nothing happens");
+     steamMode(STEAM_FINISHED); run(300); check(shows("still on") && shows("FLUSH"), "still on when steaming is over"); data.brewOn = data.steamHold = false; run(300); check(shows("STEAMING FINISHED"), "off: the usual text"); }},
+  {"steam_from_cold", [] { data.setpoint = 90; for (int i = 0; i < 40; i++) { data.temp = 24 + i * 0.1f; run(500); } steamMode(STEAM_HEATING); for (int i = 0; i < 100; i++) { data.temp = 28 + i * 0.8f; run(500); } picture("steam_from_cold"); check(!shows("100") && steamLine(TEMPERATURE)[239] > 1060, "from cold: the graph goes from 0 to 160");
+     for (int i = 0; i < 280; i++) { data.temp = 134; run(500); } check(shows("100") && shows("140"), "and from 80 once everything on it is hot"); }},
+  {"steam_during_shot", [] { midShot(); steamMode(STEAM_HEATING); run(1000); check(!shows("STEAMING"), "STEAM tapped before the shot is over: the shot stays on the screen"); data.shotRunning = false; run(300); check(shows("STEAMING"), "then the card comes"); }},
+  {"steam_older_machine", [] { data.steaming = true; data.steamState = STEAM_READY; data.setpoint = 135; data.temp = 134; run(500); check(shows("Tap CLOSE when you have finished"), "a machine that cannot tell by itself (before V2.4.2): the text says what to do"); }},
+  {"steam_error_on_top", [] { steamMode(STEAM_OPEN); data.temp = 162; run(300); raise(alert(1, ALERT_ERROR, 6, "E6", "Over-temperature", "Above 170 C: the heater is locked off. Switch the machine off and let it cool. Check the heater relay (SSR) and thermocouple before using it again.")); run(300); check(shows("Over-temperature"), "an error is on top of the card"); }},
+
   // ---- the water tank ----
   {"tank_question", [] {
      data.brewOn = true; data.tankAsk = true; data.tankLeftL = 0.2f; picture("tank_question");

@@ -9,6 +9,21 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.5.2 (2026-12-27) - built, not on a screen yet
+
+**A steaming screen, with a graph of its own.** For machine V2.4.2, which works out by itself when steaming is over. V1.5.1 (below) is in here too: it was never on a screen.
+
+- **STEAM opens a card over nearly the whole screen** (Skorch, 2026-12-27: "a mostly full screen message... saying steaming, and have a separate setpoint and current temp graph on that screen that scrolls"). It shows the temperature, the target, and a graph of both over the last two minutes, which goes on scrolling whether the card is up or not. It says what is going on: heating up, ready, or the steam valve is open. It also comes up when steam is switched on from a phone.
+- **CLOSE is always there.** It puts the machine back in brew mode, whatever it was doing.
+- **When the steam valve is shut again** the machine beeps and goes back to brew by itself, and the card says STEAMING FINISHED: now flush the boiler, to cool it down before another shot or to refill it before steaming again. FLUSH, next to CLOSE, opens the flush screen. Turning the brew switch on for a shot also takes the card away.
+- **Nobody steams for 10 minutes:** the machine goes back to brew, and the card says so.
+- **The brew switch goes on while steam is on:** the pump stays off, and the card says why.
+- **The flush screen shows the boiler's temperature.** After steaming it says until where to flush (15°C over the brew temperature, because it keeps dropping for about half a minute after the pump has stopped), that steam and very hot water come out, and when it is enough.
+- The machine's messages at the top ("Steam ready" and the new ones) stay away while the card is up: it says the same.
+- **With an older machine** (before V2.4.2) the card comes up too, with its graph and CLOSE. It says to tap CLOSE when you have finished, because that machine can't tell.
+- **Tested on the PC:** 8 new scenes, one of them a whole session with the temperatures of Skorch's own steaming of 22 December. All 71 scenes pass, in light and dark mode, and the graphics memory is 37% at most (36% before). The whole story was also played with the real machine program on the virtual machine: STEAM, the brew switch, a purge, a jug, back to brew by itself, the flush, CLOSE, and ten minutes with nobody there.
+- **Not checked yet:** the real screen, and real steaming.
+
 ## V1.5.1 (2026-12-27) - built, not on a screen yet
 
 **After a shot the temperature keeps moving on the graph.** For machine V2.4.0, the same as V1.5.0.

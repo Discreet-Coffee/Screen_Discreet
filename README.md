@@ -33,6 +33,7 @@ code (`tests/`), and the machine's web page has the same pages.*
   - temperature, pressure, weight and the shot graph;
   - the shot timer and pump power;
   - **Profiles** (greyed out while steaming), **Brew**, **Steam**, **Tare**, **Flush** and **Tank refilled** buttons. Flush fills the screen with "Flush mode on": the brew switch then just runs the pump, with no scale, profile or shot checks, until you tap Stop flush mode.
+  - **Steaming:** Steam opens a card over nearly the whole screen, with the temperature and its own graph. Close goes back to brew. With machine V2.4.2 it knows when the steam valve is open and when you shut it again: the machine beeps, goes back to brew, and the card asks you to flush the boiler. The flush screen shows how hot the boiler still is.
   - **Low water:** there is no sensor, the machine counts the water it uses. When little is left, a shot waits and a card asks you to check the tank: continue, cancel, or tell it what is really left, so it learns. Tap **Tank refilled** each time you fill it.
   - The weight card shows DISABLED with no scale, ZEROING SCALE... while the scale is checked before the pump starts, and NO WEIGHT STOP when a shot runs without it. If the scale will not zero, error E10 pops up with a Continue with shot button.
 
