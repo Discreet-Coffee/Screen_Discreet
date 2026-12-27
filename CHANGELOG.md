@@ -9,6 +9,15 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.5.1 (2026-12-27) - built, not on a screen yet
+
+**After a shot the temperature keeps moving on the graph.** For machine V2.4.0, the same as V1.5.0.
+
+- **What was wrong** (Skorch, 2026-12-27). After a shot the graph has to hold still, so you can look at the pressure and the weight, but the temperature should carry on. V1.4.4 stopped all of it, until the brew switch went on again: no sign on the graph of the machine getting its heat back, or of the climb to steam. The temperature dial always worked, and so did the graph on the phone page.
+- **Now** only pressure and weight hold still. As the temperature moves on, the part from during the shot slides off to the left, as it did before V1.4.4.
+- **Tested on the PC:** a new scene, `graph_after_shot`, plays a logged shot, then 20 seconds of cooling and heating, then steam, then the next shot. It fails on V1.5.0 and passes now. All 63 scenes pass, in light and dark mode, and the graphics memory is the same as before (36% at most).
+- **Not checked yet:** a real shot on the real screen.
+
 ## V1.5.0 (2026-12-24) - public release
 
 **Everything since the last public release, V1.3.3 (10 December).** For machine V2.4.0: update both together. The detail is in the entries below.

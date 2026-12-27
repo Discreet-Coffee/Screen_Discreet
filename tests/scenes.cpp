@@ -64,21 +64,23 @@ static void midShot() {
   data.brewOn = data.shotRunning = true; data.actime = 20; data.pressure = 8.9f; data.pumppower = 178; data.weight = 21.4f; data.scaleOn = true; data.weightSource = 2; data.targetweight = 36; data.weightoffset = 1;
   run(1500);
 }
-// the points of the weight line on the Brew page's graph, left to right, in tenths of a gram
-static std::vector<int> weightLine() {
+// a line on the Brew page's graph, by its colour, left to right: tenths of a bar or a gram, or the temperature's height (60 = the set one); -1 = no point
+static const uint32_t PRESSURE = 0x3AA7F5, WEIGHT = 0x43A047, TEMPERATURE = 0xE8462F;
+static std::vector<int> graphLine(uint32_t colour) {
   std::vector<int> out;
   std::function<void(lv_obj_t*)> look = [&](lv_obj_t* o) {
     if (lv_obj_check_type(o, &lv_chart_class))
       for (lv_chart_series_t* s = lv_chart_get_series_next(o, nullptr); s; s = lv_chart_get_series_next(o, s)) {
-        if (s->color.full != lv_color_hex(0x43A047).full) continue;
+        if (s->color.full != lv_color_hex(colour).full) continue;
         const int n = lv_chart_get_point_count(o), start = lv_chart_get_x_start_point(o, s); const lv_coord_t* y = lv_chart_get_y_array(o, s);
-        for (int i = 0; i < n; i++) if (y[(start + i) % n] != LV_CHART_POINT_NONE) out.push_back(y[(start + i) % n]);
+        for (int i = 0; i < n; i++) out.push_back(y[(start + i) % n] == LV_CHART_POINT_NONE ? -1 : y[(start + i) % n]);
       }
     for (uint32_t i = 0; i < lv_obj_get_child_cnt(o); i++) look(lv_obj_get_child(o, i));
   };
   look(lv_scr_act());
   return out;
 }
+static std::vector<int> weightLine() { auto w = graphLine(WEIGHT); w.erase(std::remove(w.begin(), w.end(), -1), w.end()); return w; }   // only its points
 static bool noJumps(const std::vector<int>& w, int most) { for (size_t i = 1; i < w.size(); i++) if (abs(w[i] - w[i - 1]) > most) return false; return !w.empty() && w[0] <= 30; }
 // the install test's steps: the first `passed` pressures have held, and the temperatures are waiting
 static void instSteps(int passed) {
@@ -108,6 +110,17 @@ const std::vector<Scene> kScenes = {
   {"brew_shot", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 24); picture("brew_shot"); check(weightLine().size() > 30 && noJumps(weightLine(), 40), "a real shot: the weight line is drawn"); }},
   {"readme_brew", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 31); picture("readme_brew"); }},   // the README's picture
   {"brew_shot_end", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 60); data.brewOn = data.shotRunning = false; data.pressure = 0; picture("brew_shot_end"); }},
+  // after a shot pressure and weight hold still, so it can be looked at, and the temperature keeps moving (Skorch, 2026-12-27). V1.4.4 to V1.5.0 stopped it too.
+  {"graph_after_shot", [] {
+     data.temp = 90; playShot(SHOT_LOGS "/shotlog_12.csv", 60); data.shotRunning = false; data.pressure = 0; run(1500); data.brewOn = false; run(700);
+     const auto p = graphLine(PRESSURE), w = graphLine(WEIGHT), t = graphLine(TEMPERATURE); check(p.size() == 90 && w.size() == 90 && t.size() == 90, "the graph has its three lines");
+     for (int i = 0; i <= 40; i++) { data.temp = 90 - 0.2f * (i < 20 ? i : 40 - i); run(500); } picture("graph_after_shot");       // 20 s: it cools by 4 C and comes back
+     check(graphLine(PRESSURE) == p && graphLine(WEIGHT) == w, "after a shot pressure and weight hold still");
+     const auto t2 = graphLine(TEMPERATURE); check(t2 != t && *std::min_element(t2.end() - 40, t2.end()) == 36, "and the temperature keeps moving: 4 C under the set one is drawn");
+     data.steaming = true; data.setpoint = 135; for (int i = 0; i < 20; i++) { data.temp = 126 + 0.4f * i; run(500); } const auto t3 = graphLine(TEMPERATURE);
+     check(*std::min_element(t3.end() - 19, t3.end()) < 12 && t3.back() > 45 && graphLine(PRESSURE) == p, "steaming after a shot: the graph follows the heat up, from 9 C under to nearly there");
+     data.steaming = false; data.setpoint = 90; data.temp = 90; data.weight = 0; data.actime = 0; data.brewOn = data.shotRunning = true; run(3000);
+     const auto p3 = graphLine(PRESSURE); check(std::count_if(p3.begin(), p3.end(), [](int v) { return v >= 0; }) <= 8, "the next shot starts with an empty pressure line"); }},
   {"brew_profile_shot", [] {
      put(data.profileName, "Lever 9 to 6"); data.profileSteps = 4;
      playShot(SHOT_LOGS "/shotlog_9.csv", 20);

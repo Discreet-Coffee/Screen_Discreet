@@ -212,7 +212,6 @@ static int graph_points() { return g_graphSecs * 1000 / CHART_SAMPLE_MS; }   // 
 // Animated (smoothed) display values
 static float g_dispP = 0, g_dispT = 0, g_dispW = 0;
 static bool g_wasShot = false;
-static bool g_graphFrozen = false;   // a shot has ended: the graph stays as it was until the next one (Skorch, 2026-12-18)
 #if ENABLE_IDLE_DIM
 static bool     g_dimmed = false;
 #endif
@@ -1745,9 +1744,8 @@ static void push_chart(const MachineData &d, bool shot) {
     }
   }
 
-  // temperature scrolls, around the set temperature, except after a shot: then the whole graph
-  // holds still so the shot can be looked at, until the next shot starts
-  if (!shot && g_graphFrozen) return;
+  // temperature always scrolls, around the set temperature, after a shot too (Skorch, 2026-12-27). Pressure and
+  // weight hold still by themselves until the next shot, so it can be looked at: they are only added during one (above)
   centre_temp_lines((float)d.setpoint);
   lv_chart_set_next_value(g_chart, g_serTemp, temp_to_chart(d.temp));
   lv_chart_set_next_value(g_chart, g_serTempT, temp_to_chart((float)d.setpoint));
@@ -3265,8 +3263,7 @@ static void ui_tick(lv_timer_t *t) {
   if (online) {
     update_brew(d, shotActive);
     if (g_pageBuilt[1]) update_controls(d);
-    if (shotActive && !g_wasShot) { clear_chart(); g_graphFrozen = false; g_weightLine = WL_WAIT; }   // brew switch on: empty pressure and weight lines
-    if (!shotActive && g_wasShot) g_graphFrozen = true;                     // brew switch off: the shot stays on the graph
+    if (shotActive && !g_wasShot) { clear_chart(); g_weightLine = WL_WAIT; }   // brew switch on: empty pressure and weight lines
     if (lv_tick_elaps(g_lastChartPush) >= CHART_SAMPLE_MS) {   // fixed rate, so the setting is in real seconds
       g_lastChartPush = lv_tick_get();
       push_chart(d, shotActive);
