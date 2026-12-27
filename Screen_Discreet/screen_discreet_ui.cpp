@@ -533,13 +533,16 @@ static void flush_tick(const MachineData &d, bool online) {
 }
 
 // ---- steaming (Skorch, V1.5.2 with machine V2.4.2): a card over nearly the whole screen while steam is on ----
-// With a graph of its own: the temperature and the set one, over the last two minutes. The machine finds out by itself when the
+// With a graph of its own over the last two minutes: the temperature and the set one (scale on the left), and the pressure in the
+// boiler (V1.5.3, blue, scale on the right), which drops when the steam valve is opened. The machine finds out by itself when the
 // steam valve is open and when it is shut again, and then goes back to brew (its steam_watch.h). CLOSE is always there.
 static lv_obj_t *mk_overlay();
 #define STEAM_GRAPH_SECS 120
+#define STEAM_GRAPH_BAR  12              // bar at the top of the graph: as far as the sensor reads
 #define STEAM_GRAPH_TOP  160             // C at the top of the graph; at the bottom 80, or 0 while something on it is colder
 static lv_obj_t *g_steamOv = NULL, *g_steamTitle, *g_steamText, *g_steamNow, *g_steamSet, *g_steamChart, *g_steamScale[5], *g_steamFlush, *g_steamClose;
-static lv_chart_series_t *g_steamSerT, *g_steamSerSet;
+static lv_obj_t *g_steamBar;               // the pressure now, over its scale
+static lv_chart_series_t *g_steamSerT, *g_steamSerSet, *g_steamSerP;
 static int      g_steamFrom = -1;        // the bottom of the graph now
 static uint32_t g_steamTapAt = 0;        // the machine's answer is ignored for a moment after a tap
 
@@ -572,9 +575,11 @@ static void steam_build() {
 
   lv_obj_t *t = mk_label(c, "TEMPERATURE  " DEG "C  (light = target)", FONT_S, C_DIM);
   lv_obj_set_pos(t, 28, 112);
+  g_steamBar = mk_label(c, "", FONT_S, C_BLUE);
+  lv_obj_align(g_steamBar, LV_ALIGN_TOP_RIGHT, -28, 112);
   g_steamChart = lv_chart_create(c);
   lv_obj_set_pos(g_steamChart, 64, 142);
-  lv_obj_set_size(g_steamChart, 868, 264);
+  lv_obj_set_size(g_steamChart, 838, 264);
   lv_chart_set_type(g_steamChart, LV_CHART_TYPE_LINE);
   lv_chart_set_point_count(g_steamChart, STEAM_GRAPH_SECS * 1000 / CHART_SAMPLE_MS);
   lv_chart_set_div_line_count(g_steamChart, 5, 7);
@@ -584,6 +589,9 @@ static void steam_build() {
   lv_obj_set_style_line_color(g_steamChart, C_TRACK, LV_PART_MAIN);
   lv_obj_set_style_line_width(g_steamChart, 3, LV_PART_ITEMS);
   lv_obj_set_style_size(g_steamChart, 0, LV_PART_INDICATOR);              // lines, no dots
+  lv_chart_set_range(g_steamChart, LV_CHART_AXIS_SECONDARY_Y, 0, STEAM_GRAPH_BAR * 100);
+  g_steamSerP   = lv_chart_add_series(g_steamChart, C_BLUE, LV_CHART_AXIS_SECONDARY_Y);
+  lv_chart_set_all_value(g_steamChart, g_steamSerP, LV_CHART_POINT_NONE);
   g_steamSerSet = lv_chart_add_series(g_steamChart, C_TEMPTARGET, LV_CHART_AXIS_PRIMARY_Y);
   g_steamSerT   = lv_chart_add_series(g_steamChart, C_TEMPLINE, LV_CHART_AXIS_PRIMARY_Y);
   lv_chart_set_all_value(g_steamChart, g_steamSerSet, LV_CHART_POINT_NONE);
@@ -593,11 +601,15 @@ static void steam_build() {
     lv_obj_set_width(g_steamScale[i], 40);
     lv_obj_set_style_text_align(g_steamScale[i], LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(g_steamScale[i], 16, 142 + i * 66 - 8);
+    char b[8];
+    snprintf(b, sizeof(b), "%d", STEAM_GRAPH_BAR - i * STEAM_GRAPH_BAR / 4);
+    lv_obj_t *bar = mk_label(c, b, FONT_XS, C_BLUE);
+    lv_obj_set_pos(bar, 910, 142 + i * 66 - 8);
   }
   lv_obj_t *from = mk_label(c, "2 min ago", FONT_XS, C_DIM);
   lv_obj_set_pos(from, 64, 412);
   lv_obj_t *to = mk_label(c, "now", FONT_XS, C_DIM);
-  lv_obj_align(to, LV_ALIGN_TOP_RIGHT, -28, 412);
+  lv_obj_align(to, LV_ALIGN_TOP_RIGHT, -58, 412);
 
   g_steamFlush = mk_btn(c, "FLUSH", 28, 440, 446, 88, C_BLUE, C_WHITE, FONT_L, steam_flush_cb, NULL);
   g_steamClose = mk_btn(c, "CLOSE", 28, 440, 904, 88, C_BTN, C_TEXT, FONT_L, steam_close_cb, NULL);
@@ -608,6 +620,8 @@ static void steam_point(const MachineData &d) {
   const float t = d.temp < 0 ? 0 : d.temp > STEAM_GRAPH_TOP ? STEAM_GRAPH_TOP : d.temp;
   lv_chart_set_next_value(g_steamChart, g_steamSerT, (lv_coord_t)lroundf(t * 10));
   lv_chart_set_next_value(g_steamChart, g_steamSerSet, (lv_coord_t)(d.setpoint * 10));
+  const float bar = d.boilerBar > STEAM_GRAPH_BAR ? STEAM_GRAPH_BAR : d.boilerBar;
+  lv_chart_set_next_value(g_steamChart, g_steamSerP, bar < 0 ? LV_CHART_POINT_NONE : (lv_coord_t)lroundf(bar * 100));
   bool cold = false;
   lv_chart_series_t *sers[2] = {g_steamSerT, g_steamSerSet};
   for (int s = 0; s < 2; s++) {
@@ -631,8 +645,8 @@ static const char *steam_text(const MachineData &d, bool over) {
   if (d.steamHold) return over ? "The brew switch is still on. Turn it off. (If you tap FLUSH now, the pump starts straight away.)"
                                : "The brew switch is on, but the water is far too hot for coffee. Turn the switch off.";
   switch (d.steamState) {
-    case STEAM_HEATING:   return "Heating up. It beeps once when it is ready.";
-    case STEAM_READY:     return d.steamByItself ? "Ready. Open the steam valve." : "Ready. Open the steam valve. Tap CLOSE when you have finished steaming.";
+    case STEAM_HEATING:   return "Heating up. Open the steam valve as soon as it beeps.";
+    case STEAM_READY:     return d.steamByItself && !d.pidOnly ? "Ready. Open the steam valve now." : "Ready. Open the steam valve. Tap CLOSE when you have finished steaming.";
     case STEAM_OPEN:      return "The steam valve is open. When you close it, the machine beeps and goes back to brew by itself.";
     case STEAM_FINISHED:  return "Now flush the boiler with water: to cool it down before another shot, or to refill it before steaming again.";
     case STEAM_TIMED_OUT: return "Nobody steamed for 10 minutes, so the machine went back to brew. Flush the boiler before a shot if it is still hot.";
@@ -653,6 +667,9 @@ static void steam_tick(const MachineData &d, bool online) {
     set_text(g_steamNow, b);
     snprintf(b, sizeof(b), "target %d" DEG "C", d.setpoint);
     set_text(g_steamSet, b);
+    if (d.boilerBar >= 0) snprintf(b, sizeof(b), "PRESSURE  %.1f bar", (double)d.boilerBar);
+    else                  b[0] = 0;
+    set_text(g_steamBar, b);
     if (over == lv_obj_has_flag(g_steamFlush, LV_OBJ_FLAG_HIDDEN) || lv_obj_get_style_width(g_steamClose, 0) != (over ? 446 : 904)) {
       set_shown(g_steamFlush, over);                       // FLUSH once it is over; CLOSE gives it the left half
       lv_obj_set_pos(g_steamClose, over ? 486 : 28, 440);

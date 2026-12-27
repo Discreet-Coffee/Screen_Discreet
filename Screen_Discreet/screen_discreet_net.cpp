@@ -109,6 +109,7 @@ static bool pollValues() {
   const char* ss     = steam["state"] | "";
   d.steamByItself    = ss[0] != 0;
   d.steamHold        = steam["pumpHeld"] | false;
+  d.boilerBar        = steam["boilerBar"] | -1.0f;
   if (d.steamByItself) d.steamState = strcmp(ss, "heating") == 0 ? STEAM_HEATING : strcmp(ss, "ready") == 0 ? STEAM_READY : strcmp(ss, "steaming") == 0 ? STEAM_OPEN :
                                       strcmp(ss, "finished") == 0 ? STEAM_FINISHED : strcmp(ss, "timedOut") == 0 ? STEAM_TIMED_OUT : STEAM_OFF;
   else if (d.steaming) d.steamState = d.temp > d.setpoint - 5 ? STEAM_READY : STEAM_HEATING;

@@ -99,7 +99,7 @@ V1.4.14 (machine V2.3.13): the scale tile is 3-WAY VALVE / LOAD CELL with the re
 `inst_` card (`/api/installtest`, `net_inst_` calls); it is read only while open, and the machine stops heating if
 nobody asks for 5 minutes. `maint_`: a shot in Maintenance waits for CANCEL or CONTINUE. `note_show()` is a small
 message with OK. V1.5.2 (machine V2.4.2): `steam_`, the card while steam is on, with its own two-minute graph (fed all the time by
-`steam_point`); it follows the status `steam` (`steamState`), and the flush screen shows the boiler's temperature. V1.4.15: the card's status (`g_instStatus`) is under START. The profile list's first `builtIn` names (Maintenance) cannot be edited or deleted.
+`steam_point`; since V1.5.3 with the boiler pressure, `steam.boilerBar`); it follows the status `steam` (`steamState`), and the flush screen shows the boiler's temperature. V1.4.15: the card's status (`g_instStatus`) is under START. The profile list's first `builtIn` names (Maintenance) cannot be edited or deleted.
 
 ## Open work
 

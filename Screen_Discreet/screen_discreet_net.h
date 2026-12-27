@@ -52,6 +52,7 @@ struct MachineData {
   bool     steaming = false;
   int      steamState = STEAM_OFF;
   bool     steamByItself = false; // the machine notices by itself when steaming is over (V2.4.2)
+  float    boilerBar = -1;        // the pressure in the boiler, shot or no shot (V2.4.4); -1 = the machine does not say
   bool     steamHold = false;     // the brew switch went on while steam was on: the pump stays off until it is off again
   // predicted weight learning (machine V2.3.12, Skorch 2026-12-21): after a logged shot with no
   // scale the machine waits for what was in the cup (net_predict_answer); after one weighed by a

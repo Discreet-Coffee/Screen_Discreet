@@ -9,6 +9,15 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.5.3 (2026-12-27) - flashed 2026-12-27
+
+**The steaming screen's graph shows the boiler pressure too.** For machine V2.4.4; with older ones the graph is as it was.
+
+- **PRESSURE, in blue** like on the Brew page (Skorch), with its own scale of 0 to 12 bar on the right and the pressure now above it. It drops when the steam valve is opened and comes back when it is shut, which is what the machine goes by.
+- The text asks you to open the steam valve as soon as it beeps, because the machine now heats at full power until its own thermostat steps in.
+- In PID only it says to tap CLOSE when you have finished: without a pressure sensor the machine cannot tell.
+- **Tested on the PC:** all 71 scenes, light and dark, and the whole story with the real machine program. **Not checked yet:** the real screen.
+
 ## V1.5.2 (2026-12-27) - flashed 2026-12-27
 
 **A steaming screen, with a graph of its own.** For machine V2.4.2 or V2.4.3, which work out by themselves when steaming is over. V1.5.1 (below) is in here too: it was never on a screen on its own.
