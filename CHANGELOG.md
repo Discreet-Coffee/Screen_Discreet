@@ -9,7 +9,9 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
-## V1.5.4 (2026-12-27) - flashed 2026-12-27
+## V1.5.4 (2026-12-27) - flashed and released 2026-12-27
+
+The release holds everything from V1.5.1 on.
 
 **New answers to the water tank question.** For machine V2.4.6. With V2.4.0 to V2.4.5 every NOT EMPTY YET button reminds at the next shot.
 
