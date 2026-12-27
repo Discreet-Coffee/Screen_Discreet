@@ -22,6 +22,11 @@
 #include <stdint.h>
 #include <stddef.h>
 
+// Steaming (machine V2.4.2). An older machine only says that steam mode is on: there it goes no further than STEAM_READY.
+enum { STEAM_OFF, STEAM_HEATING, STEAM_READY,   // steam mode: on the way up; at steam heat with the steam valve shut
+       STEAM_OPEN,                              // the steam valve is open
+       STEAM_FINISHED, STEAM_TIMED_OUT };       // back in brew mode by itself: the valve was shut again; nobody steamed for 10 minutes
+
 struct MachineData {
   bool     online = false;      // true while polls are succeeding
   float    temp = 0, pressure = 0, weight = 0;
@@ -41,10 +46,15 @@ struct MachineData {
   bool     pidOnly = false;       // PID only: the machine heats, and the brew switch works the pump
   bool     maintAsk = false;      // a shot in Maintenance: the pump waits for maintenanceContinue or maintenanceCancel
   // the water tank (machine V2.4.0; older machines: not watched). Litres left by the machine's count, the tank's
-  // size (a setting, 0 = not watched), and a shot that waits because little is left (net_tank_post)
+  // size (a setting, 0 = not watched), and the question before a shot because little is left (net_tank_post). It stays open
+  // when the brew switch goes off, until it is answered (machine V2.4.6)
   bool     tankOn = false, tankAsk = false;
   float    tankLeftL = 0, tankSizeL = 0;
   bool     steaming = false;
+  int      steamState = STEAM_OFF;
+  bool     steamByItself = false; // the machine notices by itself when steaming is over (V2.4.2)
+  float    boilerBar = -1;        // the pressure in the boiler, shot or no shot (V2.4.4); -1 = the machine does not say
+  bool     steamHold = false;     // the brew switch went on while steam was on: the pump stays off until it is off again
   // predicted weight learning (machine V2.3.12, Skorch 2026-12-21): after a logged shot with no
   // scale the machine waits for what was in the cup (net_predict_answer); after one weighed by a
   // Bluetooth scale or the load cell it reports the weight against the prediction (OK = skip).
@@ -206,7 +216,8 @@ void net_start_calibration(float knownWeightG);
 int  net_calibration_status(char* message, size_t n);   // CAL_..., and the machine's message
 
 // ---- the water tank (machine V2.4.0) ----
-// {"action":"refilled"}, {"action":"left","part":0.5}, {"action":"continue"} or {"action":"cancel"} go to /api/tank;
+// {"action":"continue","shots":3} (not empty yet, ask again in 3), {"action":"left","part":0} (it's empty),
+// {"action":"refilled"} or {"action":"cancel"} go to /api/tank;
 // its size is saved with the machine's settings.
 void net_tank_post(const char* json);
 void net_tank_size(float litres);

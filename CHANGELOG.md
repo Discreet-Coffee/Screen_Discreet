@@ -9,6 +9,52 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.5.4 (2026-12-27) - flashed and released 2026-12-27
+
+The release holds everything from V1.5.1 on.
+
+**New answers to the water tank question.** For machine V2.4.6. With V2.4.0 to V2.4.5 every NOT EMPTY YET button reminds at the next shot.
+
+- **NOT EMPTY YET: NEXT SHOT, IN 3 SHOTS or IN 5 SHOTS** makes the shot and asks again then (Skorch, 2026-12-27). 1/3, 1/2 and 2/3 are gone: nobody can judge that by eye.
+- **IT'S EMPTY** calls the shot off and teaches the machine how fast the tank empties. Then a full screen says to fill the tank, with THE TANK IS FULL NOW or LATER.
+- **I'VE REFILLED IT** is for a tank that was filled without telling the machine. It asks first, then the shot starts.
+- **The card stays when the brew switch goes off**, until it is answered. CANCEL SHOT is CLOSE then.
+- CONFIGURE TANK SIZE has IT'S EMPTY NOW, for a tank that ran dry with no warning.
+- **Tested on the PC:** 75 scenes (4 new), light and dark, and the whole tank story with the real machine program. It is on the real screen; **not looked at there yet:** the card itself.
+
+## V1.5.3 (2026-12-27) - flashed 2026-12-27
+
+**The steaming screen's graph shows the boiler pressure too.** For machine V2.4.4; with older ones the graph is as it was.
+
+- **PRESSURE, in blue** like on the Brew page (Skorch), with its own scale of 0 to 12 bar on the right and the pressure now above it. It drops when the steam valve is opened and comes back when it is shut, which is what the machine goes by.
+- The text asks you to open the steam valve as soon as it beeps, because the machine now heats at full power until its own thermostat steps in.
+- In PID only it says to tap CLOSE when you have finished: without a pressure sensor the machine cannot tell.
+- **Tested on the PC:** all 71 scenes, light and dark, and the whole story with the real machine program. **On the real screen** (Skorch, 27 December, a photo): a whole jug with the pressure on the graph, and STEAMING FINISHED at the end.
+
+## V1.5.2 (2026-12-27) - flashed 2026-12-27
+
+**A steaming screen, with a graph of its own.** For machine V2.4.2 or V2.4.3, which work out by themselves when steaming is over. V1.5.1 (below) is in here too: it was never on a screen on its own.
+
+- **STEAM opens a card over nearly the whole screen** (Skorch, 2026-12-27: "a mostly full screen message... saying steaming, and have a separate setpoint and current temp graph on that screen that scrolls"). It shows the temperature, the target, and a graph of both over the last two minutes, which goes on scrolling whether the card is up or not. It says what is going on: heating up, ready, or the steam valve is open. It also comes up when steam is switched on from a phone.
+- **CLOSE is always there.** It puts the machine back in brew mode, whatever it was doing.
+- **When the steam valve is shut again** the machine beeps and goes back to brew by itself, and the card says STEAMING FINISHED: now flush the boiler, to cool it down before another shot or to refill it before steaming again. FLUSH, next to CLOSE, opens the flush screen. Turning the brew switch on for a shot also takes the card away.
+- **Nobody steams for 10 minutes:** the machine goes back to brew, and the card says so.
+- **The brew switch goes on while steam is on:** the pump stays off, and the card says why.
+- **The flush screen shows the boiler's temperature.** After steaming it says until where to flush (15°C over the brew temperature, because it keeps dropping for about half a minute after the pump has stopped), that steam and very hot water come out, and when it is enough.
+- The machine's messages at the top ("Steam ready" and the new ones) stay away while the card is up: it says the same.
+- **With an older machine** (before V2.4.2) the card comes up too, with its graph and CLOSE. It says to tap CLOSE when you have finished, because that machine can't tell.
+- **Tested on the PC:** 8 new scenes, one of them a whole session with the temperatures of Skorch's own steaming of 22 December. All 71 scenes pass, in light and dark mode, and the graphics memory is 37% at most (36% before). The whole story was also played with the real machine program on the virtual machine: STEAM, the brew switch, a purge, a jug, back to brew by itself, the flush, CLOSE, and ten minutes with nobody there.
+- **On the real screen** (Skorch, 27 December): a whole session, with STEAMING FINISHED coming up by itself, and FLUSH until it said cool enough: it settled at the brew temperature. Not looked at yet: the brew switch in steam mode, and ten minutes with nobody steaming.
+
+## V1.5.1 (2026-12-27) - never flashed on its own, part of V1.5.2
+
+**After a shot the temperature keeps moving on the graph.** For machine V2.4.0, the same as V1.5.0.
+
+- **What was wrong** (Skorch, 2026-12-27). After a shot the graph has to hold still, so you can look at the pressure and the weight, but the temperature should carry on. V1.4.4 stopped all of it, until the brew switch went on again: no sign on the graph of the machine getting its heat back, or of the climb to steam. The temperature dial always worked, and so did the graph on the phone page.
+- **Now** only pressure and weight hold still. As the temperature moves on, the part from during the shot slides off to the left, as it did before V1.4.4.
+- **Tested on the PC:** a new scene, `graph_after_shot`, plays a logged shot, then 20 seconds of cooling and heating, then steam, then the next shot. It fails on V1.5.0 and passes now. All 63 scenes pass, in light and dark mode, and the graphics memory is the same as before (36% at most).
+- **Not checked yet:** a real shot on the real screen.
+
 ## V1.5.0 (2026-12-24) - public release
 
 **Everything since the last public release, V1.3.3 (10 December).** For machine V2.4.0: update both together. The detail is in the entries below.

@@ -1,6 +1,6 @@
 # Discreet Screen
 
-> **Latest release: V1.5.0 (24 Dec 2026),** for machine firmware [V2.4.0](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.4.0). Update both together. What has not been checked yet is in the [release notes](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest). Please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
+> **Latest release: V1.5.4 (27 Dec 2026),** for machine firmware [V2.4.6](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.4.6). Update both together ([release notes](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest)). Please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
 
 The touchscreen for **Discreet**, a free espresso machine controller. It runs on a
 **Waveshare ESP32-S3 Touch LCD 7B** (7 inch, 1024 x 600) and talks to the machine
@@ -33,7 +33,10 @@ code (`tests/`), and the machine's web page has the same pages.*
   - temperature, pressure, weight and the shot graph;
   - the shot timer and pump power;
   - **Profiles** (greyed out while steaming), **Brew**, **Steam**, **Tare**, **Flush** and **Tank refilled** buttons. Flush fills the screen with "Flush mode on": the brew switch then just runs the pump, with no scale, profile or shot checks, until you tap Stop flush mode.
-  - **Low water:** there is no sensor, the machine counts the water it uses. When little is left, a shot waits and a card asks you to check the tank: continue, cancel, or tell it what is really left, so it learns. Tap **Tank refilled** each time you fill it.
+  - **Steaming:** Steam opens a card over nearly the whole screen, with the temperature, the boiler pressure and a graph of both. Close goes back to brew. When you shut the steam valve, the machine notices, beeps and goes back to brew by itself, and the card asks you to flush the boiler. The flush screen shows how hot the boiler still is.
+
+    ![The steaming card, with the steam valve open](images/steaming.png)
+  - **Low water:** there is no sensor, the machine counts the water it uses. When little is left, a shot waits and a card asks you to look in the tank: not empty yet (and it reminds you at the next shot, in 3 or in 5), it's empty, which teaches it how fast yours empties, or refilled already. Tap **Tank refilled** each time you fill it.
   - The weight card shows DISABLED with no scale, ZEROING SCALE... while the scale is checked before the pump starts, and NO WEIGHT STOP when a shot runs without it. If the scale will not zero, error E10 pops up with a Continue with shot button.
 
   The blue "Profile" line shows the profile in use (tap it to change it). During a profile shot, the card shows which step is running.
@@ -64,7 +67,7 @@ has been off for a minute, and nobody has touched the screen for a minute, it sh
 ## What you need
 
 - A Waveshare ESP32-S3 Touch LCD 7B
-- A Discreet machine running **V2.4.0** firmware, on the same Wi-Fi network. Update the two together:
+- A Discreet machine running **V2.4.6** firmware, on the same Wi-Fi network. Update the two together:
   with an older machine, the new pages have nothing to talk to
 - The Arduino IDE with Waveshare's **ESP32 XIP board package, version 3.1.1**
   (the board appears as "Waveshare ESP32S3 XIP")

@@ -212,7 +212,6 @@ static int graph_points() { return g_graphSecs * 1000 / CHART_SAMPLE_MS; }   // 
 // Animated (smoothed) display values
 static float g_dispP = 0, g_dispT = 0, g_dispW = 0;
 static bool g_wasShot = false;
-static bool g_graphFrozen = false;   // a shot has ended: the graph stays as it was until the next one (Skorch, 2026-12-18)
 #if ENABLE_IDLE_DIM
 static bool     g_dimmed = false;
 #endif
@@ -430,10 +429,14 @@ static void steam_cb(lv_event_t *e) {
 #define FLUSH_WAIT_MS 8000
 static void note_show(const char *title, const char *text);
 // the water tank's buttons (tank_cb, with the cards further down)
-enum { TK_CONTINUE, TK_CANCEL, TK_EMPTY, TK_THIRD, TK_HALF, TK_TWO_THIRDS, TK_ASK_REFILLED, TK_NOT_REFILLED, TK_REFILLED, TK_SIZE_OPEN, TK_SIZE_SAVE, TK_SIZE_CLOSE };
+enum { TK_CANCEL, TK_REMIND_1, TK_REMIND_3 = TK_REMIND_1 + 2, TK_REMIND_5 = TK_REMIND_1 + 4, TK_EMPTY, TK_ASK_REFILLED, TK_NOT_REFILLED, TK_REFILLED, TK_SIZE_OPEN, TK_SIZE_SAVE, TK_SIZE_CLOSE };
 static void tank_cb(lv_event_t *e);
 static lv_obj_t *g_btnTank = NULL;
-static lv_obj_t *g_flushOv = NULL, *g_flushState = NULL, *g_flushTitle = NULL, *g_flushText = NULL;
+static lv_obj_t *g_flushOv = NULL, *g_flushState = NULL, *g_flushTitle = NULL, *g_flushText = NULL, *g_flushTemp = NULL, *g_flushNote = NULL;
+static bool      g_flushHot = false;     // it was too hot for coffee when this flush began (after steaming)
+// After steaming, enough water has gone through at this many degrees over the brew temperature: the reading keeps dropping after
+// the pump has stopped. (Skorch's machine, 22 December 2026: stopped at 108, and it settled at 95.)
+#define FLUSH_ENOUGH_C 15
 static uint32_t  g_flushTapAt = 0;       // the machine's answer is ignored for a moment after a tap
 static bool      g_flushWanted = false, g_flushWaiting = false;
 
@@ -445,8 +448,12 @@ static void flush_show(bool on) {
                                          : "Turn the brew switch on to flush the group head.\n"
                                            "The pump runs until you turn it off.\n"
                                            "No scale, no profile and no shot checks while this is on.");
-    if (g_flushWaiting) set_text(g_flushState, "");
-  }
+    if (g_flushWaiting) {
+      set_text(g_flushState, "");
+      set_text(g_flushTemp, "");
+      set_text(g_flushNote, "");
+    }
+  } else g_flushHot = false;
   set_shown(g_flushOv, on);
 }
 
@@ -476,14 +483,19 @@ static void flush_build() {
   lv_obj_set_style_radius(g_flushOv, 0, 0);
   lv_obj_clear_flag(g_flushOv, LV_OBJ_FLAG_SCROLLABLE);
   g_flushTitle = mk_label(g_flushOv, "", FONT_XL, C_BLUE);
-  lv_obj_align(g_flushTitle, LV_ALIGN_TOP_MID, 0, 90);
+  lv_obj_align(g_flushTitle, LV_ALIGN_TOP_MID, 0, 62);
   g_flushText = mk_label(g_flushOv, "", FONT_M, C_TEXT);
   lv_obj_set_style_text_align(g_flushText, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(g_flushText, LV_ALIGN_TOP_MID, 0, 180);
+  lv_obj_align(g_flushText, LV_ALIGN_TOP_MID, 0, 116);
+  g_flushTemp = mk_label(g_flushOv, "", FONT_L, C_TEXT);
+  lv_obj_align(g_flushTemp, LV_ALIGN_TOP_MID, 0, 204);
+  g_flushNote = mk_label(g_flushOv, "", FONT_M, C_TEXT);
+  lv_obj_set_style_text_align(g_flushNote, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(g_flushNote, LV_ALIGN_TOP_MID, 0, 246);
   g_flushState = mk_label(g_flushOv, "", FONT_L, C_AMBER);
   lv_obj_set_width(g_flushState, 600);
   lv_obj_set_style_text_align(g_flushState, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(g_flushState, LV_ALIGN_TOP_MID, 0, 310);
+  lv_obj_align(g_flushState, LV_ALIGN_TOP_MID, 0, 326);
   lv_obj_t *b = mk_btn(g_flushOv, "STOP FLUSH MODE", 0, 0, 420, 90, C_RED, C_WHITE, FONT_L, flush_stop_cb, NULL);
   lv_obj_align(b, LV_ALIGN_BOTTOM_MID, 0, -60);
   lv_obj_add_flag(g_flushOv, LV_OBJ_FLAG_HIDDEN);
@@ -505,6 +517,171 @@ static void flush_tick(const MachineData &d, bool online) {
   if (online && d.brewOn) snprintf(b, sizeof(b), "Flushing  %d s", d.actime);
   else                    snprintf(b, sizeof(b), "Brew switch off");
   set_text(g_flushState, b);
+  if (!online) return;
+  // the boiler: after steaming it is far too hot for coffee, and this is where it is cooled down (Skorch, 2026-12-27)
+  const float enough = (float)(d.setpoint + FLUSH_ENOUGH_C);
+  const bool hot = d.temp > enough;
+  if (hot) g_flushHot = true;
+  char n[160] = "";
+  if (hot)             snprintf(n, sizeof(n), "Steam and very hot water come out: keep your hands clear.\n"
+                                              "Flush until this is under %.0f" DEG "C. It keeps dropping after that.", (double)enough);
+  else if (g_flushHot) snprintf(n, sizeof(n), "Cool enough: turn the brew switch off.\nIt keeps dropping for about half a minute.");
+  snprintf(b, sizeof(b), "Boiler %.0f" DEG "C", (double)d.temp);
+  set_text(g_flushTemp, b);
+  set_fg(g_flushTemp, hot ? C_RED : g_flushHot ? C_GREEN : C_TEXT);
+  set_text(g_flushNote, n);
+}
+
+// ---- steaming (Skorch, V1.5.2 with machine V2.4.2): a card over nearly the whole screen while steam is on ----
+// With a graph of its own over the last two minutes: the temperature and the set one (scale on the left), and the pressure in the
+// boiler (V1.5.3, blue, scale on the right), which drops when the steam valve is opened. The machine finds out by itself when the
+// steam valve is open and when it is shut again, and then goes back to brew (its steam_watch.h). CLOSE is always there.
+static lv_obj_t *mk_overlay();
+#define STEAM_GRAPH_SECS 120
+#define STEAM_GRAPH_BAR  12              // bar at the top of the graph: as far as the sensor reads
+#define STEAM_GRAPH_TOP  160             // C at the top of the graph; at the bottom 80, or 0 while something on it is colder
+static lv_obj_t *g_steamOv = NULL, *g_steamTitle, *g_steamText, *g_steamNow, *g_steamSet, *g_steamChart, *g_steamScale[5], *g_steamFlush, *g_steamClose;
+static lv_obj_t *g_steamBar;               // the pressure now, over its scale
+static lv_chart_series_t *g_steamSerT, *g_steamSerSet, *g_steamSerP;
+static int      g_steamFrom = -1;        // the bottom of the graph now
+static uint32_t g_steamTapAt = 0;        // the machine's answer is ignored for a moment after a tap
+
+static void steam_close_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  net_send_command("steamOff");          // brew mode, whatever it was doing
+  g_steamTapAt = lv_tick_get();
+  set_shown(g_steamOv, false);
+}
+static void steam_flush_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  g_steamTapAt = lv_tick_get();
+  set_shown(g_steamOv, false);
+  flush_cb(e);                           // the same as FLUSH on the Brew page
+}
+
+static void steam_build() {
+  g_steamOv = mk_overlay();
+  lv_obj_t *c = mk_card(g_steamOv, 32, 24, 960, 552);
+  g_steamTitle = mk_label(c, "", FONT_L, C_RED);
+  lv_obj_set_pos(g_steamTitle, 28, 20);
+  g_steamText = mk_label(c, "", FONT_M, C_TEXT);
+  lv_label_set_long_mode(g_steamText, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(g_steamText, 660);
+  lv_obj_set_pos(g_steamText, 28, 62);
+  g_steamNow = mk_label(c, "", FONT_XL, C_TEXT);
+  lv_obj_align(g_steamNow, LV_ALIGN_TOP_RIGHT, -28, 20);
+  g_steamSet = mk_label(c, "", FONT_M, C_DIM);
+  lv_obj_align(g_steamSet, LV_ALIGN_TOP_RIGHT, -28, 62);
+
+  lv_obj_t *t = mk_label(c, "TEMPERATURE  " DEG "C  (light = target)", FONT_S, C_DIM);
+  lv_obj_set_pos(t, 28, 112);
+  g_steamBar = mk_label(c, "", FONT_S, C_BLUE);
+  lv_obj_align(g_steamBar, LV_ALIGN_TOP_RIGHT, -28, 112);
+  g_steamChart = lv_chart_create(c);
+  lv_obj_set_pos(g_steamChart, 64, 142);
+  lv_obj_set_size(g_steamChart, 838, 264);
+  lv_chart_set_type(g_steamChart, LV_CHART_TYPE_LINE);
+  lv_chart_set_point_count(g_steamChart, STEAM_GRAPH_SECS * 1000 / CHART_SAMPLE_MS);
+  lv_chart_set_div_line_count(g_steamChart, 5, 7);
+  lv_obj_set_style_bg_opa(g_steamChart, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(g_steamChart, 0, 0);
+  lv_obj_set_style_pad_all(g_steamChart, 0, 0);
+  lv_obj_set_style_line_color(g_steamChart, C_TRACK, LV_PART_MAIN);
+  lv_obj_set_style_line_width(g_steamChart, 3, LV_PART_ITEMS);
+  lv_obj_set_style_size(g_steamChart, 0, LV_PART_INDICATOR);              // lines, no dots
+  lv_chart_set_range(g_steamChart, LV_CHART_AXIS_SECONDARY_Y, 0, STEAM_GRAPH_BAR * 100);
+  g_steamSerP   = lv_chart_add_series(g_steamChart, C_BLUE, LV_CHART_AXIS_SECONDARY_Y);
+  lv_chart_set_all_value(g_steamChart, g_steamSerP, LV_CHART_POINT_NONE);
+  g_steamSerSet = lv_chart_add_series(g_steamChart, C_TEMPTARGET, LV_CHART_AXIS_PRIMARY_Y);
+  g_steamSerT   = lv_chart_add_series(g_steamChart, C_TEMPLINE, LV_CHART_AXIS_PRIMARY_Y);
+  lv_chart_set_all_value(g_steamChart, g_steamSerSet, LV_CHART_POINT_NONE);
+  lv_chart_set_all_value(g_steamChart, g_steamSerT, LV_CHART_POINT_NONE);
+  for (int i = 0; i < 5; i++) {
+    g_steamScale[i] = mk_label(c, "", FONT_XS, C_DIM);
+    lv_obj_set_width(g_steamScale[i], 40);
+    lv_obj_set_style_text_align(g_steamScale[i], LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(g_steamScale[i], 16, 142 + i * 66 - 8);
+    char b[8];
+    snprintf(b, sizeof(b), "%d", STEAM_GRAPH_BAR - i * STEAM_GRAPH_BAR / 4);
+    lv_obj_t *bar = mk_label(c, b, FONT_XS, C_BLUE);
+    lv_obj_set_pos(bar, 910, 142 + i * 66 - 8);
+  }
+  lv_obj_t *from = mk_label(c, "2 min ago", FONT_XS, C_DIM);
+  lv_obj_set_pos(from, 64, 412);
+  lv_obj_t *to = mk_label(c, "now", FONT_XS, C_DIM);
+  lv_obj_align(to, LV_ALIGN_TOP_RIGHT, -58, 412);
+
+  g_steamFlush = mk_btn(c, "FLUSH", 28, 440, 446, 88, C_BLUE, C_WHITE, FONT_L, steam_flush_cb, NULL);
+  g_steamClose = mk_btn(c, "CLOSE", 28, 440, 904, 88, C_BTN, C_TEXT, FONT_L, steam_close_cb, NULL);
+}
+
+// A point on its graph, twice a second whether the card is up or not: so it opens with the last two minutes on it.
+static void steam_point(const MachineData &d) {
+  const float t = d.temp < 0 ? 0 : d.temp > STEAM_GRAPH_TOP ? STEAM_GRAPH_TOP : d.temp;
+  lv_chart_set_next_value(g_steamChart, g_steamSerT, (lv_coord_t)lroundf(t * 10));
+  lv_chart_set_next_value(g_steamChart, g_steamSerSet, (lv_coord_t)(d.setpoint * 10));
+  const float bar = d.boilerBar > STEAM_GRAPH_BAR ? STEAM_GRAPH_BAR : d.boilerBar;
+  lv_chart_set_next_value(g_steamChart, g_steamSerP, bar < 0 ? LV_CHART_POINT_NONE : (lv_coord_t)lroundf(bar * 100));
+  bool cold = false;
+  lv_chart_series_t *sers[2] = {g_steamSerT, g_steamSerSet};
+  for (int s = 0; s < 2; s++) {
+    const lv_coord_t *y = lv_chart_get_y_array(g_steamChart, sers[s]);
+    for (int i = 0; i < lv_chart_get_point_count(g_steamChart); i++) cold = cold || (y[i] != LV_CHART_POINT_NONE && y[i] < 800);
+  }
+  const int from = cold ? 0 : 80;
+  if (from != g_steamFrom) {
+    g_steamFrom = from;
+    lv_chart_set_range(g_steamChart, LV_CHART_AXIS_PRIMARY_Y, from * 10, STEAM_GRAPH_TOP * 10);
+    for (int i = 0; i < 5; i++) {
+      char b[8];
+      snprintf(b, sizeof(b), "%d", STEAM_GRAPH_TOP - i * (STEAM_GRAPH_TOP - from) / 4);
+      set_text(g_steamScale[i], b);
+    }
+  }
+  lv_chart_refresh(g_steamChart);
+}
+
+static const char *steam_text(const MachineData &d, bool over) {
+  if (d.steamHold) return over ? "The brew switch is still on. Turn it off. (If you tap FLUSH now, the pump starts straight away.)"
+                               : "The brew switch is on, but the water is far too hot for coffee. Turn the switch off.";
+  switch (d.steamState) {
+    case STEAM_HEATING:   return "Heating up. Open the steam valve as soon as it beeps.";
+    case STEAM_READY:     return d.steamByItself && !d.pidOnly ? "Ready. Open the steam valve now." : "Ready. Open the steam valve. Tap CLOSE when you have finished steaming.";
+    case STEAM_OPEN:      return "The steam valve is open. When you close it, the machine beeps and goes back to brew by itself.";
+    case STEAM_FINISHED:  return "Now flush the boiler with water: to cool it down before another shot, or to refill it before steaming again.";
+    case STEAM_TIMED_OUT: return "Nobody steamed for 10 minutes, so the machine went back to brew. Flush the boiler before a shot if it is still hot.";
+  }
+  return "";
+}
+
+static void steam_tick(const MachineData &d, bool online) {
+  // (tapped while a shot is still running: it waits until that is over)
+  const bool on = online && d.steamState != STEAM_OFF && !d.shotRunning && !g_flushWanted && (!g_steamTapAt || lv_tick_elaps(g_steamTapAt) > 2000);
+  if (on) {
+    const bool over = d.steamState == STEAM_FINISHED || d.steamState == STEAM_TIMED_OUT;
+    set_text(g_steamTitle, d.steamHold ? "THE PUMP STAYS OFF" : d.steamState == STEAM_FINISHED ? "STEAMING FINISHED" : over ? "STEAM SWITCHED OFF" : "STEAMING");
+    set_fg(g_steamTitle, d.steamHold || d.steamState == STEAM_TIMED_OUT ? C_AMBER : over ? C_GREEN : C_RED);
+    set_text(g_steamText, steam_text(d, over));
+    char b[32];
+    snprintf(b, sizeof(b), "%.1f" DEG "C", (double)d.temp);
+    set_text(g_steamNow, b);
+    snprintf(b, sizeof(b), "target %d" DEG "C", d.setpoint);
+    set_text(g_steamSet, b);
+    if (d.boilerBar >= 0) snprintf(b, sizeof(b), "PRESSURE  %.1f bar", (double)d.boilerBar);
+    else                  b[0] = 0;
+    set_text(g_steamBar, b);
+    if (over == lv_obj_has_flag(g_steamFlush, LV_OBJ_FLAG_HIDDEN) || lv_obj_get_style_width(g_steamClose, 0) != (over ? 446 : 904)) {
+      set_shown(g_steamFlush, over);                       // FLUSH once it is over; CLOSE gives it the left half
+      lv_obj_set_pos(g_steamClose, over ? 486 : 28, 440);
+      lv_obj_set_width(g_steamClose, over ? 446 : 904);
+    }
+  }
+  set_shown(g_steamOv, on);
+}
+
+// The machine's messages that the card says already: steam ready, finished, the pump held, timed out.
+static bool steam_card_says(int goodNews) {
+  return (goodNews == 4 || goodNews == 7 || goodNews == 8 || goodNews == 9) && !lv_obj_has_flag(g_steamOv, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void show_page(int idx) {
@@ -1420,13 +1597,16 @@ static void maint_tick(const MachineData &d, bool online) {
 
 // ---- the water tank (Skorch, V1.5.0 with machine V2.4.0) ----
 // No sensor: the machine counts the water since the last TANK REFILLED. With little left a shot waits, and this
-// asks the user to check the tank. The lower half teaches the count what is really left, which is only right if no
-// water was added since. TANK REFILLED asks on a full screen first, so a slip of the finger can't reset the count.
-static lv_obj_t *g_tankOv = NULL, *g_refillOv = NULL, *g_refillNow = NULL;
+// asks the user to look in the tank (Skorch's answers, V1.5.4): not empty yet, and when to ask again; it's empty,
+// which teaches the count; or refilled already. The card stays when the brew switch goes off, until it is answered.
+// TANK REFILLED asks on a full screen first, so a slip of the finger can't reset the count.
+static lv_obj_t *g_tankOv = NULL, *g_tankWhy = NULL, *g_tankCancel = NULL;
+static lv_obj_t *g_refillOv = NULL, *g_refillTitle = NULL, *g_refillText = NULL, *g_refillNow = NULL, *g_refillYes = NULL, *g_refillNo = NULL;
 static lv_obj_t *g_sizeOv = NULL, *g_sizeNow = NULL, *g_sizeVal = NULL, *g_sizeTune = NULL, *g_sizeMsg = NULL;
 static uint32_t  g_tankSentAt = 0;          // the old question is not shown again for a moment after an answer
 static float     g_sizeL = 0, g_tankSizeNow = 0;
 static bool      g_tankPosting = false, g_tankShared = false;
+static bool      g_tankAsking = false, g_tankWaits = false;   // the question is open; a shot is waiting for the answer
 static const char *g_tankDone = "";         // what the size card says once the machine has it
 
 static void size_show_value() {
@@ -1452,18 +1632,38 @@ static void tank_send(const char *json, const char *done) {
   net_tank_post(json);
 }
 
+// The full-screen question: after TANK REFILLED or I'VE REFILLED IT, or what to do next after IT'S EMPTY.
+static void refill_open(bool empty) {
+  set_text(g_refillTitle, empty ? "FILL THE TANK" : "TANK REFILLED?");
+  set_text(g_refillText, empty ? "Turn the brew switch off, and fill the tank to its MAX line.\nThen tell the machine, so that it counts from there." :
+                         g_tankWaits ? "Only confirm if you have just filled the tank to its MAX line.\nThe machine counts the water from there, and the shot starts." :
+                                       "Only confirm if you have just filled the tank to its MAX line.\nThe machine counts the water from there.");
+  set_text(g_refillYes, empty ? "THE TANK IS FULL NOW" : "YES, THE TANK IS FULL");
+  set_text(g_refillNo, empty ? "LATER" : "CANCEL");
+  set_shown(g_refillOv, true);
+}
+
 static void tank_cb(lv_event_t *e) {
   if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-  const char *thanks = "Thank you: the count is set right.";
-  switch ((int)(intptr_t)lv_event_get_user_data(e)) {
-    case TK_CONTINUE:     tank_send("{\"action\":\"continue\"}", ""); break;
-    case TK_CANCEL:       tank_send("{\"action\":\"cancel\"}", "");
-                          note_show("SHOT CANCELLED", "Turn the brew switch off, fill the tank, then tap TANK REFILLED on the Brew page."); break;
-    case TK_EMPTY:        tank_send("{\"action\":\"left\",\"part\":0}", thanks); break;
-    case TK_THIRD:        tank_send("{\"action\":\"left\",\"part\":0.3333}", thanks); break;
-    case TK_HALF:         tank_send("{\"action\":\"left\",\"part\":0.5}", thanks); break;
-    case TK_TWO_THIRDS:   tank_send("{\"action\":\"left\",\"part\":0.6667}", thanks); break;
-    case TK_ASK_REFILLED: set_shown(g_refillOv, true); break;
+  const int what = (int)(intptr_t)lv_event_get_user_data(e);
+  char json[48];
+  switch (what) {
+    case TK_REMIND_1:
+    case TK_REMIND_3:
+    case TK_REMIND_5:
+      snprintf(json, sizeof(json), "{\"action\":\"continue\",\"shots\":%d}", what - TK_REMIND_1 + 1);
+      tank_send(json, "");
+      break;
+    case TK_CANCEL:
+      tank_send("{\"action\":\"cancel\"}", "");
+      if (g_tankWaits) note_show("SHOT CANCELLED", "Turn the brew switch off. The next shot asks about the tank again.");
+      break;
+    case TK_EMPTY:
+      tank_send("{\"action\":\"left\",\"part\":0}", "");
+      set_shown(g_sizeOv, false);
+      refill_open(true);
+      break;
+    case TK_ASK_REFILLED: refill_open(false); break;
     case TK_NOT_REFILLED: set_shown(g_refillOv, false); break;
     case TK_REFILLED:     set_shown(g_refillOv, false); tank_send("{\"action\":\"refilled\"}", ""); break;
     case TK_SIZE_OPEN:
@@ -1501,36 +1701,37 @@ static void mk_rule(lv_obj_t *parent, int x, int y, int w) {
 static void tank_build() {
   // little water left: the pump waits
   g_tankOv = mk_overlay();
-  lv_obj_t *b = mk_card(g_tankOv, 112, 44, 800, 512);
+  lv_obj_t *b = mk_card(g_tankOv, 112, 72, 800, 456);
   lv_obj_set_pos(mk_label(b, "CHECK THE WATER TANK", FONT_L, C_AMBER), 28, 18);
-  mk_wrapped(b, "By the machine's count the water is low, so the pump is waiting. Please check the tank before the shot.", 28, 66, 744, FONT_M, C_TEXT);
-  mk_wrapped(b, "Filled it and not told the machine? Then the count is wrong: continue, and tap TANK REFILLED afterwards.", 28, 128, 744, FONT_S, C_DIM);
-  mk_btn(b, "CANCEL SHOT", 28, 182, 366, 88, C_RED, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_CANCEL);
-  mk_btn(b, "CONTINUE WITH SHOT", 406, 182, 366, 88, C_GREEN, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_CONTINUE);
-  mk_rule(b, 28, 292, 744);
-  lv_obj_set_pos(mk_label(b, "TUNING", FONT_S, C_DIM), 28, 306);
-  mk_wrapped(b, "A third or more still left, and NO water added since you last tapped TANK REFILLED? Tap how much: it learns "
-                "how fast your tank empties, and starts the shot. Less than a third left? Then the count is right: just continue.", 28, 332, 744, FONT_S, C_TEXT);
-  mk_btn(b, "1/3", 28, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_THIRD);
-  mk_btn(b, "1/2", 280, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_HALF);
-  mk_btn(b, "2/3", 532, 402, 240, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_TWO_THIRDS);
+  g_tankWhy = mk_wrapped(b, "", 28, 66, 744, FONT_M, C_TEXT);
+  lv_obj_set_pos(mk_label(b, "NOT EMPTY YET: MAKE THE SHOT, AND REMIND ME", FONT_S, C_DIM), 28, 112);
+  mk_btn(b, "NEXT SHOT", 28, 140, 240, 88, C_GREEN, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_REMIND_1);
+  mk_btn(b, "IN 3 SHOTS", 280, 140, 240, 88, C_GREEN, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_REMIND_3);
+  mk_btn(b, "IN 5 SHOTS", 532, 140, 240, 88, C_GREEN, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_REMIND_5);
+  mk_rule(b, 28, 250, 744);
+  mk_btn(b, "IT'S EMPTY", 28, 272, 240, 88, C_RED, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_EMPTY);
+  mk_btn(b, "I'VE REFILLED IT", 280, 272, 240, 88, C_BLUE, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_ASK_REFILLED);
+  g_tankCancel = btn_label(mk_btn(b, "CANCEL SHOT", 532, 272, 240, 88, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_CANCEL));
+  mk_wrapped(b, "IT'S EMPTY: as low as you want it. The machine learns how fast your tank empties.\n"
+                "Topped it up without telling the machine? Fill it, and tap I'VE REFILLED IT.", 28, 384, 744, FONT_S, C_DIM);
 
-  // TANK REFILLED: full screen, like flush mode
+  // TANK REFILLED, and what comes after IT'S EMPTY: full screen, like flush mode
   g_refillOv = mk_overlay();
   lv_obj_set_style_bg_color(g_refillOv, C_BG, 0);
   lv_obj_set_style_bg_opa(g_refillOv, LV_OPA_COVER, 0);
-  lv_obj_align(mk_label(g_refillOv, "TANK REFILLED?", FONT_XL, C_BLUE), LV_ALIGN_TOP_MID, 0, 80);
-  lv_obj_t *t = mk_label(g_refillOv, "Only confirm if you have just filled the tank to its MAX line.\nThe machine counts the water from there.", FONT_M, C_TEXT);
-  lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 164);
+  g_refillTitle = mk_label(g_refillOv, "", FONT_XL, C_BLUE);
+  lv_obj_align(g_refillTitle, LV_ALIGN_TOP_MID, 0, 80);
+  g_refillText = mk_label(g_refillOv, "", FONT_M, C_TEXT);
+  lv_obj_set_style_text_align(g_refillText, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(g_refillText, LV_ALIGN_TOP_MID, 0, 164);
   g_refillNow = mk_label(g_refillOv, "", FONT_S, C_DIM);
   lv_obj_set_width(g_refillNow, 800);
   lv_obj_set_style_text_align(g_refillNow, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_align(g_refillNow, LV_ALIGN_TOP_MID, 0, 252);
-  mk_btn(g_refillOv, "YES, THE TANK IS FULL", 252, 310, 520, 110, C_GREEN, C_WHITE, FONT_L, tank_cb, (void *)(intptr_t)TK_REFILLED);
-  mk_btn(g_refillOv, "CANCEL", 252, 440, 520, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_NOT_REFILLED);
+  g_refillYes = btn_label(mk_btn(g_refillOv, "", 252, 310, 520, 110, C_GREEN, C_WHITE, FONT_L, tank_cb, (void *)(intptr_t)TK_REFILLED));
+  g_refillNo  = btn_label(mk_btn(g_refillOv, "", 252, 440, 520, 84, C_BTN, C_TEXT, FONT_L, tank_cb, (void *)(intptr_t)TK_NOT_REFILLED));
 
-  // its size, and the same tuning at any time
+  // its size, and "it's empty" at any time
   g_sizeOv = mk_overlay();
   b = mk_card(g_sizeOv, 162, 22, 700, 556);
   lv_obj_set_pos(mk_label(b, "WATER TANK SIZE", FONT_S, C_DIM), 24, 16);
@@ -1547,13 +1748,10 @@ static void tank_build() {
   lv_obj_set_size(g_sizeTune, 652, 176);
   lv_obj_clear_flag(g_sizeTune, LV_OBJ_FLAG_SCROLLABLE);
   mk_rule(g_sizeTune, 0, 0, 652);
-  lv_obj_set_pos(mk_label(g_sizeTune, "TUNING", FONT_S, C_DIM), 0, 12);
-  mk_wrapped(g_sizeTune, "Did it warn too early, or run dry with no warning? If you have added NO water since you last tapped TANK REFILLED, "
-                         "tap how much is really left: it learns how fast your tank empties. Under a third, but not empty? Leave it: that is close enough.", 0, 34, 652, FONT_XS, C_TEXT);
-  mk_btn(g_sizeTune, "EMPTY", 0, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_EMPTY);
-  mk_btn(g_sizeTune, "1/3", 166, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_THIRD);
-  mk_btn(g_sizeTune, "1/2", 332, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_HALF);
-  mk_btn(g_sizeTune, "2/3", 498, 104, 154, 68, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_TWO_THIRDS);
+  lv_obj_set_pos(mk_label(g_sizeTune, "EMPTY WITH NO WARNING?", FONT_S, C_DIM), 0, 12);
+  mk_wrapped(g_sizeTune, "Tap this before you fill it: the machine learns how fast your tank empties, and warns you in time from then on. "
+                         "Not if you have added water since you last tapped TANK REFILLED.", 0, 34, 652, FONT_XS, C_TEXT);
+  mk_btn(g_sizeTune, "IT'S EMPTY NOW", 0, 90, 320, 68, C_RED, C_WHITE, FONT_M, tank_cb, (void *)(intptr_t)TK_EMPTY);
   g_sizeMsg = mk_wrapped(b, "", 24, 472, 460, FONT_S, C_AMBER);
   mk_btn(b, "CLOSE", 498, 484, 178, 56, C_BTN, C_TEXT, FONT_M, tank_cb, (void *)(intptr_t)TK_SIZE_CLOSE);
 }
@@ -1571,11 +1769,16 @@ static void tank_tick(const MachineData &d, bool online) {
       if (lv_obj_has_flag(g_sizeOv, LV_OBJ_FLAG_HIDDEN)) note_show("WATER TANK", b); else set_text(g_sizeMsg, b);
     }
   }
-  if (online && d.tankAsk) {                                    // the question is never behind another tank card
+  if (online && d.tankAsk && !g_tankAsking) {                   // a new question is never behind another tank card
     set_shown(g_sizeOv, false);
     set_shown(g_refillOv, false);
   }
-  set_shown(g_tankOv, online && d.tankAsk && (!g_tankSentAt || lv_tick_elaps(g_tankSentAt) > 2000));
+  g_tankAsking = online && d.tankAsk;
+  g_tankWaits  = g_tankAsking && d.brewOn;
+  set_text(g_tankWhy, g_tankWaits ? "By the machine's count the water is low, so the pump is waiting. Please look in the tank."
+                                  : "By the machine's count the water is low. Please look in the tank.");
+  set_text(g_tankCancel, g_tankWaits ? "CANCEL SHOT" : "CLOSE");
+  set_shown(g_tankOv, g_tankAsking && lv_obj_has_flag(g_refillOv, LV_OBJ_FLAG_HIDDEN) && (!g_tankSentAt || lv_tick_elaps(g_tankSentAt) > 2000));
   if (d.tankOn) snprintf(b, sizeof(b), "About %.1f of %.1f litres left, by the machine's count.", (double)d.tankLeftL, (double)d.tankSizeL);
   else          snprintf(b, sizeof(b), "%s", d.tankSizeL > 0 ? "Not watched in PID only." : "Not watched: the size is 0.");
   set_text(g_refillNow, b);
@@ -1745,9 +1948,8 @@ static void push_chart(const MachineData &d, bool shot) {
     }
   }
 
-  // temperature scrolls, around the set temperature, except after a shot: then the whole graph
-  // holds still so the shot can be looked at, until the next shot starts
-  if (!shot && g_graphFrozen) return;
+  // temperature always scrolls, around the set temperature, after a shot too (Skorch, 2026-12-27). Pressure and
+  // weight hold still by themselves until the next shot, so it can be looked at: they are only added during one (above)
   centre_temp_lines((float)d.setpoint);
   lv_chart_set_next_value(g_chart, g_serTemp, temp_to_chart(d.temp));
   lv_chart_set_next_value(g_chart, g_serTempT, temp_to_chart((float)d.setpoint));
@@ -3140,7 +3342,7 @@ static void alerts_machine_tick() {
       // an error that has already cleared (for example E1 ended by the brew switch) still pops up once
       snprintf(code, sizeof(code), "ERROR %s", e.code);
       popup_queue(e.id, code, e.title, e.advice, false);
-    } else {
+    } else if (e.kind != ALERT_GOOD_NEWS || !steam_card_says(e.number)) {
       message_queue(e);
     }
   }
@@ -3201,6 +3403,7 @@ static void ui_tick(lv_timer_t *t) {
   apply_limits();
   g_brewingNow = online && d.brewOn;
   flush_tick(d, online);
+  steam_tick(d, online);
   predict_tick(d, online);
   pw_learn_tick(d, online);
   opv_tick();
@@ -3260,16 +3463,16 @@ static void ui_tick(lv_timer_t *t) {
   // only when the switch goes from off to on. (It used to be guessed from the
   // timer, so a second or two without replies mid-shot wiped the graph.) While
   // the machine is out of reach, the last answer stands.
-  const bool shotActive = online ? d.brewOn : g_wasShot;
+  const bool shotActive = online ? d.brewOn && !d.steamHold : g_wasShot;   // (steam on: the switch starts nothing)
 
   if (online) {
     update_brew(d, shotActive);
     if (g_pageBuilt[1]) update_controls(d);
-    if (shotActive && !g_wasShot) { clear_chart(); g_graphFrozen = false; g_weightLine = WL_WAIT; }   // brew switch on: empty pressure and weight lines
-    if (!shotActive && g_wasShot) g_graphFrozen = true;                     // brew switch off: the shot stays on the graph
+    if (shotActive && !g_wasShot) { clear_chart(); g_weightLine = WL_WAIT; }   // brew switch on: empty pressure and weight lines
     if (lv_tick_elaps(g_lastChartPush) >= CHART_SAMPLE_MS) {   // fixed rate, so the setting is in real seconds
       g_lastChartPush = lv_tick_get();
       push_chart(d, shotActive);
+      steam_point(d);
     }
     g_wasShot = shotActive;
   }
@@ -4731,6 +4934,7 @@ void ui_init() {
   lv_obj_add_event_cb(g_banner, banner_cb, LV_EVENT_CLICKED, NULL);
 
   flush_build();     // under the alert pop-ups, so an error still shows on top
+  steam_build();     // the same
   predict_build();   // the same: under the alerts
   opv_build();
   pwc_build();

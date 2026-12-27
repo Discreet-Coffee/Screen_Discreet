@@ -64,21 +64,40 @@ static void midShot() {
   data.brewOn = data.shotRunning = true; data.actime = 20; data.pressure = 8.9f; data.pumppower = 178; data.weight = 21.4f; data.scaleOn = true; data.weightSource = 2; data.targetweight = 36; data.weightoffset = 1;
   run(1500);
 }
-// the points of the weight line on the Brew page's graph, left to right, in tenths of a gram
-static std::vector<int> weightLine() {
+// a line on the Brew page's graph, by its colour, left to right: tenths of a bar or a gram, or the temperature's height (60 = the set one); -1 = no point
+static const uint32_t PRESSURE = 0x3AA7F5, WEIGHT = 0x43A047, TEMPERATURE = 0xE8462F;
+static std::vector<int> graphLine(uint32_t colour, lv_obj_t* where = lv_scr_act()) {
   std::vector<int> out;
   std::function<void(lv_obj_t*)> look = [&](lv_obj_t* o) {
     if (lv_obj_check_type(o, &lv_chart_class))
       for (lv_chart_series_t* s = lv_chart_get_series_next(o, nullptr); s; s = lv_chart_get_series_next(o, s)) {
-        if (s->color.full != lv_color_hex(0x43A047).full) continue;
+        if (s->color.full != lv_color_hex(colour).full) continue;
         const int n = lv_chart_get_point_count(o), start = lv_chart_get_x_start_point(o, s); const lv_coord_t* y = lv_chart_get_y_array(o, s);
-        for (int i = 0; i < n; i++) if (y[(start + i) % n] != LV_CHART_POINT_NONE) out.push_back(y[(start + i) % n]);
+        for (int i = 0; i < n; i++) out.push_back(y[(start + i) % n] == LV_CHART_POINT_NONE ? -1 : y[(start + i) % n]);
       }
     for (uint32_t i = 0; i < lv_obj_get_child_cnt(o); i++) look(lv_obj_get_child(o, i));
   };
-  look(lv_scr_act());
+  look(where);
   return out;
 }
+// the steaming card's own graph: tenths of a degree
+static std::vector<int> steamLine(uint32_t colour) {
+  for (uint32_t i = 0; i < lv_obj_get_child_cnt(lv_layer_top()); i++) { lv_obj_t* o = lv_obj_get_child(lv_layer_top(), i); if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) continue; const auto l = graphLine(colour, o); if (!l.empty()) return l; }
+  return {};
+}
+// some visible text anywhere over the pages, the small message at the top included
+static bool anywhere(const char* part) {
+  bool yes = false;
+  std::function<void(lv_obj_t*)> look = [&](lv_obj_t* o) { if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return; if (lv_obj_check_type(o, &lv_label_class) && strstr(lv_label_get_text(o), part)) yes = true; for (uint32_t i = 0; i < lv_obj_get_child_cnt(o); i++) look(lv_obj_get_child(o, i)); };
+  look(lv_layer_top());
+  return yes;
+}
+// Skorch steaming on 22 December 2026, a reading about every 2.2 s from STEAM on: ready at 14, the valve open from about 21 to 41
+static const float kSteaming[] = {90.75, 93.75, 97, 102, 106.5, 109.75, 112.5, 116.25, 118.5, 121, 122.5, 124.75, 126, 128.25, 130.25, 132, 133.5, 135.25, 136.25, 137, 137, 135, 133, 131.75, 132.25, 133.5, 134.5,
+                                  134.75, 136, 135.75, 135.75, 134.75, 134.25, 133.5, 133.5, 133.75, 134.75, 135.25, 135.75, 136, 136.5, 137.25, 136.75, 136.5, 134.5, 132.5, 130.5, 128.5, 127.5, 126.75, 125};
+static void steamTemps(int from, int to) { for (int i = from; i < to; i++) { data.temp = kSteaming[i]; if (data.boilerBar >= 0) data.boilerBar = i < 21 ? std::min(12.0f, 3 + 0.6f * i) : i < 41 ? 0.95f : std::min(3.3f, 1.9f + 0.2f * (i - 41)); run(2200); } }
+static void steamMode(int state) { data.steamByItself = true; data.steamState = state; data.steaming = state == STEAM_HEATING || state == STEAM_READY || state == STEAM_OPEN; data.setpoint = data.steaming ? 135 : 93; }
+static std::vector<int> weightLine() { auto w = graphLine(WEIGHT); w.erase(std::remove(w.begin(), w.end(), -1), w.end()); return w; }   // only its points
 static bool noJumps(const std::vector<int>& w, int most) { for (size_t i = 1; i < w.size(); i++) if (abs(w[i] - w[i - 1]) > most) return false; return !w.empty() && w[0] <= 30; }
 // the install test's steps: the first `passed` pressures have held, and the temperatures are waiting
 static void instSteps(int passed) {
@@ -108,6 +127,17 @@ const std::vector<Scene> kScenes = {
   {"brew_shot", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 24); picture("brew_shot"); check(weightLine().size() > 30 && noJumps(weightLine(), 40), "a real shot: the weight line is drawn"); }},
   {"readme_brew", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 31); picture("readme_brew"); }},   // the README's picture
   {"brew_shot_end", [] { playShot(SHOT_LOGS "/shotlog_12.csv", 60); data.brewOn = data.shotRunning = false; data.pressure = 0; picture("brew_shot_end"); }},
+  // after a shot pressure and weight hold still, so it can be looked at, and the temperature keeps moving (Skorch, 2026-12-27). V1.4.4 to V1.5.0 stopped it too.
+  {"graph_after_shot", [] {
+     data.temp = 90; playShot(SHOT_LOGS "/shotlog_12.csv", 60); data.shotRunning = false; data.pressure = 0; run(1500); data.brewOn = false; run(700);
+     const auto p = graphLine(PRESSURE), w = graphLine(WEIGHT), t = graphLine(TEMPERATURE); check(p.size() == 90 && w.size() == 90 && t.size() == 90, "the graph has its three lines");
+     for (int i = 0; i <= 40; i++) { data.temp = 90 - 0.2f * (i < 20 ? i : 40 - i); run(500); } picture("graph_after_shot");       // 20 s: it cools by 4 C and comes back
+     check(graphLine(PRESSURE) == p && graphLine(WEIGHT) == w, "after a shot pressure and weight hold still");
+     const auto t2 = graphLine(TEMPERATURE); check(t2 != t && *std::min_element(t2.end() - 40, t2.end()) == 36, "and the temperature keeps moving: 4 C under the set one is drawn");
+     data.steaming = true; data.setpoint = 135; for (int i = 0; i < 20; i++) { data.temp = 126 + 0.4f * i; run(500); } const auto t3 = graphLine(TEMPERATURE);
+     check(*std::min_element(t3.end() - 19, t3.end()) < 12 && t3.back() > 45 && graphLine(PRESSURE) == p, "steaming after a shot: the graph follows the heat up, from 9 C under to nearly there");
+     data.steaming = false; data.setpoint = 90; data.temp = 90; data.weight = 0; data.actime = 0; data.brewOn = data.shotRunning = true; run(3000);
+     const auto p3 = graphLine(PRESSURE); check(std::count_if(p3.begin(), p3.end(), [](int v) { return v >= 0; }) <= 8, "the next shot starts with an empty pressure line"); }},
   {"brew_profile_shot", [] {
      put(data.profileName, "Lever 9 to 6"); data.profileSteps = 4;
      playShot(SHOT_LOGS "/shotlog_9.csv", 20);
@@ -124,25 +154,63 @@ const std::vector<Scene> kScenes = {
   {"flush", [] { tap("FLUSH"); check(sentHas("command flushOn"), "FLUSH is sent"); data.flushMode = true; picture("flush_waiting_or_on"); data.brewOn = true; data.actime = 4; data.pressure = 2.1f; picture("flush_running"); }},
 
 #ifndef OLD_SCREEN
+  // ---- steaming (Skorch, 2026-12-27): a card over nearly the whole screen, with a graph of its own ----
+  {"steam", [] {
+     data.temp = 93; data.setpoint = 93; data.boilerBar = 3; run(60000); tap("STEAM"); check(sentHas("command steamOn"), "STEAM is sent");
+     steamMode(STEAM_HEATING); steamTemps(0, 13); picture("steam_heating"); check(shows("STEAMING") && shows("Heating up") && shows("CLOSE") && !shows("FLUSH"), "on the way up: the card, CLOSE, and no FLUSH yet"); check(shows("126.0") && shows("target 135"), "the temperature and the target");
+     const auto t = steamLine(TEMPERATURE); check(t.size() == 240 && t[239] == 1260 && t[239 - 90] == 930, "its graph: the last two minutes, from before STEAM was tapped, and now");
+     steamTemps(13, 15); steamMode(STEAM_READY); raise(alert(1, ALERT_GOOD_NEWS, 4, "", "Steam ready", "")); steamTemps(15, 21); check(shows("Ready. Open the steam valve now."), "ready"); check(shows("PRESSURE  12.0 bar"), "the pressure in the boiler"); check(!anywhere("Steam ready"), "the message at the top stays away: the card says it");
+     const auto t2 = steamLine(TEMPERATURE); check(t2 != t && t2.size() == 240 && t2[239] == 1370 && t2[239 - 60] < 1250, "the graph scrolls");
+     steamMode(STEAM_OPEN); steamTemps(21, 41); picture("steam_open"); check(shows("The steam valve is open") && shows("CLOSE") && !shows("FLUSH"), "steaming"); const auto p = steamLine(PRESSURE); check(p.size() == 240 && p[239] == 95 && p[239 - 95] == 1200 && shows("PRESSURE  0.9"), "the pressure on the graph: down when the valve was opened");
+     steamMode(STEAM_FINISHED); raise(alert(2, ALERT_GOOD_NEWS, 7, "", "Steaming finished: now flush the boiler", "")); steamTemps(41, 48); picture("steam_finished"); check(shows("STEAMING FINISHED") && shows("Now flush the boiler") && shows("FLUSH") && shows("CLOSE") && shows("target 93"), "over: FLUSH and CLOSE"); check(steamLine(PRESSURE)[239] > 290, "and the pressure back up");
+     check(!anywhere("Steaming finished: now"), "and no second message on top");
+     tap("FLUSH"); check(sentHas("command flushOn") && !sentHas("command steamOff"), "FLUSH is sent"); check(shows("GETTING READY"), "and the flush screen comes at once"); data.steamState = STEAM_OFF; data.flushMode = true; steamTemps(48, 50);
+     picture("steam_flush_hot"); check(shows("FLUSH MODE ON") && shows("Boiler 127") && shows("until this is under 108"), "it shows how hot the boiler still is"); data.brewOn = true; const float cool[] = {116, 112, 108, 105, 102}; for (int i = 0; i < 5; i++) { data.temp = cool[i]; data.actime = 2 * i; data.pressure = 0.9f; data.pumppower = 255; run(2000); }
+     picture("steam_flush_enough"); check(shows("Cool enough") && shows("Boiler 102"), "and says when it is enough"); data.brewOn = false; run(300); tap("STOP FLUSH MODE"); data.flushMode = false; run(500); check(!shows("Boiler"), "back on the Brew page");
+     data.temp = 92; tap("FLUSH"); data.flushMode = true; run(500); check(shows("Boiler 92") && !shows("Cool enough") && !shows("under 108"), "an ordinary flush: the temperature, and no advice"); }},
+  {"steam_close", [] {
+     steamMode(STEAM_READY); data.temp = 134; run(500); check(shows("STEAMING"), "steam switched on from the phone: the card comes too"); tap("CLOSE"); check(sentHas("command steamOff"), "CLOSE sends BREW"); check(!shows("STEAMING"), "and the card goes at once");
+     run(3000); check(shows("STEAMING"), "the machine did not hear it: the card is back"); tap("CLOSE"); steamMode(STEAM_OFF); run(3000); check(!shows("STEAMING"), "it did: gone");
+     sent.clear(); steamMode(STEAM_FINISHED); run(500); tap("CLOSE"); check(sentHas("command steamOff") && !shows("FINISHED"), "CLOSE when it is over"); }},
+  {"steam_timed_out", [] { steamMode(STEAM_TIMED_OUT); data.temp = 135; picture("steam_timed_out"); check(shows("STEAM SWITCHED OFF") && shows("Nobody steamed for 10 minutes") && shows("FLUSH"), "nobody came"); }},
+  {"steam_brew_switch", [] {
+     steamMode(STEAM_READY); data.temp = 134; run(500); data.brewOn = data.steamHold = true; raise(alert(1, ALERT_GOOD_NEWS, 8, "", "Steam is on, so the pump stays off", "")); picture("steam_brew_switch"); check(shows("THE PUMP STAYS OFF") && shows("Turn the switch off") && shows("CLOSE"), "the brew switch goes on: why nothing happens");
+     steamMode(STEAM_FINISHED); run(300); check(shows("still on") && shows("FLUSH"), "still on when steaming is over"); data.brewOn = data.steamHold = false; run(300); check(shows("STEAMING FINISHED"), "off: the usual text"); }},
+  {"steam_from_cold", [] { data.setpoint = 90; for (int i = 0; i < 40; i++) { data.temp = 24 + i * 0.1f; run(500); } steamMode(STEAM_HEATING); for (int i = 0; i < 100; i++) { data.temp = 28 + i * 0.8f; run(500); } picture("steam_from_cold"); check(!shows("100") && steamLine(TEMPERATURE)[239] > 1060, "from cold: the graph goes from 0 to 160");
+     for (int i = 0; i < 280; i++) { data.temp = 134; run(500); } check(shows("100") && shows("140"), "and from 80 once everything on it is hot"); }},
+  {"steam_during_shot", [] { midShot(); steamMode(STEAM_HEATING); run(1000); check(!shows("STEAMING"), "STEAM tapped before the shot is over: the shot stays on the screen"); data.shotRunning = false; run(300); check(shows("STEAMING"), "then the card comes"); }},
+  {"steam_older_machine", [] { data.steaming = true; data.steamState = STEAM_READY; data.setpoint = 135; data.temp = 134; run(500); check(shows("Tap CLOSE when you have finished"), "a machine that cannot tell by itself (before V2.4.2): the text says what to do"); check(!shows("PRESSURE") && steamLine(PRESSURE)[239] == -1, "and no pressure, before V2.4.4"); data.steamByItself = data.pidOnly = true; run(500); check(shows("Tap CLOSE when you have finished"), "PID only: it cannot tell either"); }},
+  {"steam_error_on_top", [] { steamMode(STEAM_OPEN); data.temp = 162; run(300); raise(alert(1, ALERT_ERROR, 6, "E6", "Over-temperature", "Above 170 C: the heater is locked off. Switch the machine off and let it cool. Check the heater relay (SSR) and thermocouple before using it again.")); run(300); check(shows("Over-temperature"), "an error is on top of the card"); }},
+
   // ---- the water tank ----
   {"tank_question", [] {
      data.brewOn = true; data.tankAsk = true; data.tankLeftL = 0.2f; picture("tank_question");
-     tap("1/2"); check(sentHas("tank {\"action\":\"left\",\"part\":0.5}"), "1/2 tells the machine half is left");
+     check(shows("so the pump is waiting") && shows("CANCEL SHOT") && !shows("1/3"), "a shot is waiting"); tap("IN 3 SHOTS"); check(sentHas("tank {\"action\":\"continue\",\"shots\":3}"), "not empty yet, remind me in 3 shots"); check(!shows("CHECK THE WATER TANK"), "the card goes at once");
      data.tankAsk = false; picture("tank_question_answered"); }},
-  {"tank_question_continue", [] { data.brewOn = true; data.tankAsk = true; run(300); tap("CONTINUE WITH SHOT"); check(sentHas("tank {\"action\":\"continue\"}"), "CONTINUE is sent"); check(!shows("CHECK THE WATER TANK"), "the card goes at once"); }},
+  {"tank_question_reminders", [] { data.brewOn = true; data.tankAsk = true; run(300); tap("NEXT SHOT"); check(sentHas("tank {\"action\":\"continue\",\"shots\":1}"), "remind me next shot"); run(3000); check(shows("CHECK THE WATER TANK"), "the machine did not hear it: the card is back"); tap("IN 5 SHOTS"); check(sentHas("tank {\"action\":\"continue\",\"shots\":5}"), "remind me in 5 shots"); }},
   {"tank_question_cancel", [] { data.brewOn = true; data.tankAsk = true; run(300); tap("CANCEL SHOT"); check(sentHas("tank {\"action\":\"cancel\"}"), "CANCEL is sent"); data.tankAsk = false; picture("tank_cancelled"); }},
+  {"tank_question_switch_off", [] {   // Skorch, 27 December 2026: he turned the brew switch off, and the card was gone before he could answer
+     data.brewOn = true; data.tankAsk = true; run(300); data.brewOn = false; run(5000); picture("tank_question_switch_off"); check(shows("CHECK THE WATER TANK") && !shows("pump is waiting") && shows("CLOSE") && !shows("CANCEL SHOT"), "the brew switch goes off: the card stays, and no shot is waiting");
+     tap("CLOSE"); check(sentHas("tank {\"action\":\"cancel\"}") && !shows("SHOT CANCELLED"), "CLOSE just closes it"); }},
+  {"tank_question_empty", [] {
+     data.brewOn = true; data.tankAsk = true; run(300); tap("IT'S EMPTY"); check(sentHas("tank {\"action\":\"left\",\"part\":0}"), "it's empty: the machine is told"); data.tankAsk = false; picture("tank_fill"); check(shows("FILL THE TANK") && shows("LATER") && !shows("CHECK THE WATER TANK"), "then it says what to do");
+     run(60000); check(shows("FILL THE TANK"), "and waits for the filling"); check(!sentHas("refilled"), "nothing is counted before it is full"); data.brewOn = false; tap("THE TANK IS FULL NOW"); check(sentHas("tank {\"action\":\"refilled\"}") && !shows("FILL THE TANK"), "full: counting from there"); }},
+  {"tank_question_refilled", [] {
+     data.brewOn = true; data.tankAsk = true; run(300); tap("I'VE REFILLED IT"); picture("tank_refilled_with_shot"); check(shows("TANK REFILLED?") && shows("and the shot starts") && !shows("CHECK THE WATER TANK") && !sentHas("refilled"), "filled already: it asks first, and says that the shot starts");
+     tap("CANCEL"); run(300); check(shows("CHECK THE WATER TANK"), "CANCEL: back to the question"); tap("I'VE REFILLED IT"); run(4000); check(shows("TANK REFILLED?"), "it stays while the question is open"); tap("YES, THE TANK IS FULL"); check(sentHas("tank {\"action\":\"refilled\"}"), "YES is sent"); }},
   {"tank_question_over_size", [] {   // the question must never open behind another tank card
      openAdvanced(); tap("CONFIGURE TANK SIZE"); check(shows("WATER TANK SIZE"), "the size card is open");
      data.brewOn = true; data.tankAsk = true; run(300); check(shows("CHECK THE WATER TANK"), "the question comes to the front"); }},
   {"tank_refilled", [] {
      tap("TANK\nREFILLED"); picture("tank_refilled"); check(!sentHas("refilled"), "nothing is sent before the YES");
-     tap("CANCEL"); check(!sentHas("refilled") && !shows("TANK REFILLED?"), "CANCEL changes nothing");
+     check(!shows("and the shot starts"), "no shot is waiting"); tap("CANCEL"); check(!sentHas("refilled") && !shows("TANK REFILLED?"), "CANCEL changes nothing");
      tap("TANK\nREFILLED"); tap("YES, THE TANK IS FULL"); check(sentHas("tank {\"action\":\"refilled\"}"), "YES is sent"); }},
   {"tank_size", [] {
      openAdvanced(); tap("CONFIGURE TANK SIZE"); picture("tank_size");
      tap(LV_SYMBOL_PLUS); tap(LV_SYMBOL_PLUS); check(shows("2.3 l"), "+ twice: 2.3 l"); tap("SAVE"); check(sentHas("tank size 2.3"), "SAVE sends 2.3");
      run(300); picture("tank_size_saved"); hold(LV_SYMBOL_MINUS, 6000); check(shows("0.0 l"), "held down it goes to 0"); tap("SAVE"); run(300); picture("tank_size_zero"); }},
-  {"tank_failed", [] { data.brewOn = true; data.tankAsk = true; run(300); nextFails = "Could not save it on the card"; tap("CONTINUE WITH SHOT"); data.tankAsk = false; run(300); picture("tank_failed"); }},
+  {"tank_size_empty", [] { openAdvanced(); tap("CONFIGURE TANK SIZE"); tap("IT'S EMPTY NOW"); check(sentHas("tank {\"action\":\"left\",\"part\":0}") && shows("FILL THE TANK") && !shows("WATER TANK SIZE"), "it ran dry with no warning: told, and then what to do"); tap("LATER"); check(!shows("FILL THE TANK") && !sentHas("refilled"), "LATER"); }},
+  {"tank_failed", [] { data.brewOn = true; data.tankAsk = true; run(300); nextFails = "Could not save it on the card"; tap("NEXT SHOT"); data.tankAsk = false; run(300); picture("tank_failed"); }},
 
 #endif
   // ---- the other questions before and after a shot ----

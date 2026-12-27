@@ -105,6 +105,14 @@ static bool pollValues() {
   d.weightoffset     = set["weightOffsetG"] | 0.0f;
   d.scaleOn          = doc["scaleOn"] | false;
   d.steaming         = doc["steaming"] | false;
+  JsonObject steam   = doc["steam"];                      // machine V2.4.2
+  const char* ss     = steam["state"] | "";
+  d.steamByItself    = ss[0] != 0;
+  d.steamHold        = steam["pumpHeld"] | false;
+  d.boilerBar        = steam["boilerBar"] | -1.0f;
+  if (d.steamByItself) d.steamState = strcmp(ss, "heating") == 0 ? STEAM_HEATING : strcmp(ss, "ready") == 0 ? STEAM_READY : strcmp(ss, "steaming") == 0 ? STEAM_OPEN :
+                                      strcmp(ss, "finished") == 0 ? STEAM_FINISHED : strcmp(ss, "timedOut") == 0 ? STEAM_TIMED_OUT : STEAM_OFF;
+  else if (d.steaming) d.steamState = d.temp > d.setpoint - 5 ? STEAM_READY : STEAM_HEATING;
   JsonObject ask     = doc["predictAsk"];
   d.predictAsk       = ask["pending"] | false;
   d.predictAskTargetG = ask["predictedG"] | (ask["targetG"] | 0.0f);   // what it predicted (machine V2.3.9; older: the target)
