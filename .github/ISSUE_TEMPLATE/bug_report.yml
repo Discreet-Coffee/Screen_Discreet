@@ -13,8 +13,8 @@ body:
     id: screen
     attributes:
       label: Touchscreen version
-      description: The line at the bottom of the screen's Settings page, "Screen V1.5.4 ... Machine V2.4.6"
-      placeholder: V1.5.4
+      description: The line at the bottom of the screen's Settings page, "Screen V1.5.5 ... Machine V2.4.9"
+      placeholder: V1.5.5
     validations:
       required: true
   - type: input
@@ -22,7 +22,7 @@ body:
     attributes:
       label: Machine firmware version
       description: On the same line, after "Machine"
-      placeholder: V2.4.6
+      placeholder: V2.4.9
     validations:
       required: true
   - type: textarea
