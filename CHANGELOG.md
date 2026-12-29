@@ -9,6 +9,15 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.5.5 (2026-12-29) - flashed and released 2026-12-29
+
+**It says which temperature and weight are for now, and which are the saved ones.** Any machine version V1.5.4 works with.
+
+- **Controls:** CURRENT BREW TEMP and CURRENT BREW WEIGHT. **Settings:** DEFAULT BREW TEMP, DEFAULT STEAM TEMP and DEFAULT BREW WEIGHT (Skorch: both tabs said the same, and nothing told you that Controls is not saved).
+- The headings of the dial tiles, and of the tiles beside them, are one size smaller (14, not 16): the longest one did not fit.
+- Only words and that size changed. The machine's web page has the same names (its `app.js`).
+- **Tested on the PC:** all 75 scenes, light and dark. On Skorch's screen since 29 December.
+
 ## V1.5.4 (2026-12-27) - flashed and released 2026-12-27
 
 The release holds everything from V1.5.1 on.

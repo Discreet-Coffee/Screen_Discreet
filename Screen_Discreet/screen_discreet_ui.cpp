@@ -932,12 +932,12 @@ static float g_ctlMax[N_CTL] = {96, 12, 20, 9, 20, 100};
 static void build_controls_page(lv_obj_t *page) {
   struct Tile { const char *title; const char *var; };
   static const Tile tiles[N_CTL] = {
-    {"BREW TEMP " DEG "C",     "brewTempC"},
+    {"CURRENT BREW TEMP " DEG "C", "brewTempC"},
     {"PRESSURE  bar",          "extractionPressureBar"},
     {"PRE-INFUSION  sec",      "preinfusionS"},
     {"PRE-INF PRESSURE  bar",  "preinfusionPressureBar"},
     {"BLOOM  sec",             "bloomS"},
-    {"BREW WEIGHT  g",         "targetWeightG"},
+    {"CURRENT BREW WEIGHT  g", "targetWeightG"},
   };
   const lv_color_t cols[N_CTL] = {C_RED, C_BLUE, C_GREEN, C_TEAL, C_GREEN, C_BLUE};
 
@@ -947,7 +947,7 @@ static void build_controls_page(lv_obj_t *page) {
     lv_obj_t *c = mk_card(page, x, y, 242, 244);
 
     if (i < N_CTL) {
-      lv_obj_t *t = mk_label(c, tiles[i].title, FONT_S, C_DIM);
+      lv_obj_t *t = mk_label(c, tiles[i].title, FONT_XS, C_DIM);
       lv_obj_set_pos(t, 16, 12);
       g_ctlArc[i] = mk_dial(c, cols[i], &g_ctlVal[i]);
 
@@ -957,7 +957,7 @@ static void build_controls_page(lv_obj_t *page) {
       g_ctlBtn[i][0] = mk_btn(c, LV_SYMBOL_MINUS, 14, 176, 100, 58, C_BTN, C_TEXT, FONT_L, adj_cb, &g_adj[i][0]);
       g_ctlBtn[i][1] = mk_btn(c, LV_SYMBOL_PLUS, 128, 176, 100, 58, C_BLUE, C_WHITE, FONT_L, adj_cb, &g_adj[i][1]);
     } else {
-      lv_obj_t *t = mk_label(c, "MODE", FONT_S, C_DIM);
+      lv_obj_t *t = mk_label(c, "MODE", FONT_XS, C_DIM);
       lv_obj_set_pos(t, 16, 12);
       g_lblMode = mk_label(c, "BREW", FONT_XL, C_GREEN);
       lv_obj_align(g_lblMode, LV_ALIGN_TOP_MID, 0, 70);
@@ -970,7 +970,7 @@ static void build_controls_page(lv_obj_t *page) {
 
   // the last slot: shown while a pressure profile is in use (its tiles are greyed out)
   g_ctlProfCard = mk_card(page, 8 + 3 * 253, 8 + 252, 242, 244);
-  lv_obj_t *t = mk_label(g_ctlProfCard, "PROFILE IN USE", FONT_S, C_DIM);
+  lv_obj_t *t = mk_label(g_ctlProfCard, "PROFILE IN USE", FONT_XS, C_DIM);
   lv_obj_set_pos(t, 16, 12);
   g_ctlProfName = mk_label(g_ctlProfCard, "", FONT_M, C_TEXT);
   lv_label_set_long_mode(g_ctlProfName, LV_LABEL_LONG_WRAP);
@@ -1052,9 +1052,9 @@ static FieldInfo g_fi[N_FIELDS] = {
   {"PID Kd  derivative",    1.0f,   0.0f, 200.0f, 0,   0.0f, 200.0f},
   {"TEMP OFFSET " DEG "C",  1.0f,   0.0f,  15.0f, 0,   0.0f,  15.0f},
   {"WEIGHT OFFSET  g",      1.0f,   0.0f,  10.0f, 0,   0.0f,  10.0f},
-  {"BREW TEMP " DEG "C",    1.0f,   0.0f, 100.0f, 0,   0.0f, 100.0f},
-  {"STEAM TEMP " DEG "C",   1.0f, 120.0f, 150.0f, 0, 120.0f, 150.0f},
-  {"BREW WEIGHT  g",        1.0f,   0.0f, 100.0f, 0,   0.0f, 100.0f},
+  {"DEFAULT BREW TEMP " DEG "C",  1.0f,   0.0f, 100.0f, 0,   0.0f, 100.0f},
+  {"DEFAULT STEAM TEMP " DEG "C", 1.0f, 120.0f, 150.0f, 0, 120.0f, 150.0f},
+  {"DEFAULT BREW WEIGHT  g",  1.0f,   0.0f, 100.0f, 0,   0.0f, 100.0f},
 };
 static MachineLimits g_lim;              // starts as the built-in values
 
@@ -1181,7 +1181,7 @@ static void mk_field_tile(lv_obj_t *page, int f, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
-  lv_obj_t *t = mk_label(c, g_fi[f].title, FONT_S, C_DIM);
+  lv_obj_t *t = mk_label(c, g_fi[f].title, FONT_XS, C_DIM);
   lv_obj_set_pos(t, 16, 12);
   const lv_color_t cols[N_FIELDS] = {C_RED, C_BLUE, C_GREEN, C_TEAL, C_AMBER, C_RED, C_RED, C_BLUE};
   g_fArc[f] = mk_dial(c, cols[f], &g_fVal[f]);
@@ -1196,7 +1196,7 @@ static void mk_save_card(lv_obj_t *page, int slot, int which) {
   int x, y;
   slot_pos(slot, &x, &y);
   lv_obj_t *cv = mk_card(page, x, y, 242, 236);
-  lv_obj_t *tv = mk_label(cv, "MACHINE CONFIG", FONT_S, C_DIM);
+  lv_obj_t *tv = mk_label(cv, "MACHINE CONFIG", FONT_XS, C_DIM);
   lv_obj_set_pos(tv, 16, 12);
   g_btnSave[which] = mk_btn(cv, "SAVE", 14, 44, 214, 80, C_GREEN, C_WHITE, FONT_M, save_cb, NULL);
   g_lblSave[which] = btn_label(g_btnSave[which]);
@@ -1212,7 +1212,7 @@ static void mk_graph_tile(lv_obj_t *page, int slot) {
   int x, y;
   slot_pos(slot, &x, &y);
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
-  lv_obj_t *t = mk_label(c, "GRAPH TIME  sec", FONT_S, C_DIM);
+  lv_obj_t *t = mk_label(c, "GRAPH TIME  sec", FONT_XS, C_DIM);
   lv_obj_set_pos(t, 16, 12);
   g_graphArc = mk_dial(c, C_TEAL, &g_graphVal);
   mk_btn(c, LV_SYMBOL_MINUS, 14, 172, 100, 54, C_BTN, C_TEXT, FONT_L, graph_cb, (void *)(intptr_t)-1);
