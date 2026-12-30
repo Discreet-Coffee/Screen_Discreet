@@ -129,7 +129,7 @@ bool net_get_config(MachineConfig& out) { out = config; return config.loaded; }
 void net_save_config(const MachineConfig& c) { config = c; config.version++; log("save config"); saveStatus = 2; }
 int  net_save_status() { return saveStatus; }
 void net_clear_save_status() { saveStatus = 0; }
-void net_info(char* buf, size_t n) { put(buf, n, "Screen V1.5.10 (192.168.100.121)  Wi-Fi excellent     Machine V2.4.14 (192.168.100.122)  Wi-Fi excellent"); }
+void net_info(char* buf, size_t n) { put(buf, n, "Screen V1.5.7 (192.168.1.21)  Wi-Fi strong     Machine V2.4.14 (192.168.1.22)  Wi-Fi good"); }
 
 void net_start_calibration(float g) { char b[40]; snprintf(b, sizeof(b), "calibrate %.0f", (double)g); log(b); calibration = CAL_RUNNING; }
 int  net_calibration_status(char* m, size_t n) { put(m, n, message.c_str()); return calibration; }
