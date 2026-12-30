@@ -6,7 +6,7 @@
 //   GET  /api/alerts    errors, heads-ups and good news, once a second
 //   POST /api/adjust    {"parameter":"brewTempC","delta":1}
 //   POST /api/command   {"command":"tare"}  (steamOn, steamOff, tare, continueShot, flushOn,
-//                       flushOff, weightOn, weightOff, wifiUseHome, wifiStayOwn, and from machine
+//                       flushOff, weighOff, weighLoadCell, weighBluetooth, weighPredict, wifiUseHome, wifiStayOwn, and from machine
 //                       V2.3.13 valveRelayOn, valveRelayOff, maintenanceContinue, maintenanceCancel)
 //   GET  /api/config    the saved settings
 //   POST /api/config    save only the settings the screen edits (never the Wi-Fi details)
@@ -35,7 +35,7 @@ struct MachineData {
   float    prepressure = 0, targetweight = 0, weightoffset = 0;
   bool     scaleOn = false;
   int      weightSource = -1;   // -1 unknown, 0 none, 1 BLE scale, 2 load cell, 3 predicted weight (machine V2.3.0)
-  bool     weightOn = true;     // weighing on (the weight tile switch, machine V2.3.0; older machines: always on)
+  int      weighWith = 0;       // what the user chose to weigh the shots with, numbered as weightSource (machine V2.4.11)
   bool     scaleHold = false;     // a shot is waiting for the scale to zero (pump off)
   bool     scaleWaiting = false;  // error E10: the pump waits for "continueShot"
   bool     weightStopOff = false; // this shot runs with no weight stop (scale ignored)
@@ -60,7 +60,6 @@ struct MachineData {
   // Bluetooth scale or the load cell it reports the weight against the prediction (OK = skip).
   bool     predictAsk = false;
   float    predictAskTargetG = 0;
-  bool     predictOnNow = false;  // predicted weight switched on (status settings)
   bool     learning = false, learnDone = true;   // learning on; the first 5 shots done
   int      learnShots = 0, learnNeed = 5;
   bool     reportPending = false;
@@ -95,7 +94,6 @@ struct MachineConfig {
   float    offset = 0, steamSetpoint = 0, weightOffset = 0;
   float    setpoint = 0, targetWeight = 0;   // saved defaults: brew temp and brew weight
   bool     PIDonly = false;
-  bool     predictOn = false;    // predicted weight may stop a shot (machine V2.3.9; off by default)
   bool     logShots = false;     // learning (LOG SHOTS, machine V2.3.11). Read only: switched with net_pcal_post
 };
 

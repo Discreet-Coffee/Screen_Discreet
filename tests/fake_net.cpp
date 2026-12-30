@@ -34,11 +34,11 @@ static ProfileStep step(const char* name, float bar, bool ramp, int seconds, flo
 void reset() {
   MachineData d;
   d.online = true; d.temp = 89.8f; d.setpoint = 90; d.pressuresetpoint = 9; d.preinftime = 8; d.bloomtime = 0; d.prepressure = 3;
-  d.targetweight = 36; d.weightoffset = 1; d.scaleOn = true; d.weightSource = 1;
+  d.targetweight = 36; d.weightoffset = 1; d.scaleOn = true; d.weightSource = d.weighWith = 1;
 #ifndef OLD_SCREEN
   d.tankOn = true; d.tankLeftL = 1.4f; d.tankSizeL = 2.1f;
 #endif
-  d.predictOnNow = true; d.learning = true; d.learnDone = true; d.learnShots = 13;
+  d.learning = true; d.learnDone = true; d.learnShots = 13;
   snprintf(d.machineVersion, sizeof(d.machineVersion), "V2.4.0");
   d.wifiMode = 0;
   d.memFree = 112000; d.memLowest = 86000; d.stackLoop = 3400; d.stackScale = 2600; d.stackLoadCell = 1500;
@@ -46,7 +46,7 @@ void reset() {
 
   MachineConfig c;
   c.loaded = true; c.version = 1; c.Kp = 75; c.Ki = 3; c.Kd = 40; c.offset = 8; c.steamSetpoint = 135; c.weightOffset = 1;   // a new machine's own values: the pictures are in the guides
-  c.setpoint = 90; c.targetWeight = 36; c.predictOn = true; c.logShots = true;
+  c.setpoint = 90; c.targetWeight = 36; c.logShots = true;
   config = c;
 
   alerts = MachineAlerts(); alerts.seq = 1;

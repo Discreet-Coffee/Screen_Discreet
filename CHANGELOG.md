@@ -9,6 +9,15 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
+## V1.5.6 (2026-12-30)
+
+**CHANGE on the weight card: WEIGH WITH load cell, Bluetooth scale, predicted or off.** Needs machine V2.4.11.
+
+- One choice (Skorch), sent at once. It replaces the ON/OFF button on the weight card and the "Use predicted weight" switch under ADVANCED.
+- PREDICTED needs the 3-way valve relay, and shows what it has to learn first. LEARNING and CALIBRATE stay under ADVANCED.
+- CONTINUE WITH PREDICT is gone from the scale problem pop-up: the machine has no backup in the middle of a shot any more.
+- **Tested on the PC:** all 77 pages, light and dark.
+
 ## V1.5.5 (2026-12-29) - flashed and released 2026-12-29
 
 **It says which temperature and weight are for now, and which are the saved ones.** Any machine version V1.5.4 works with.

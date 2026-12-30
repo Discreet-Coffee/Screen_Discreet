@@ -125,10 +125,9 @@ static bool pollValues() {
   d.reportCupG       = rep["cupG"] | 0.0f;
   d.reportPredictedG = rep["predictedG"] | 0.0f;
   copyText(d.reportBy, sizeof(d.reportBy), rep["by"] | "scale");
-  d.predictOnNow     = doc["settings"]["predictOn"] | false;
-  const char* src    = doc["scaleSource"] | "";
-  d.weightSource     = strcmp(src, "bluetooth") == 0 ? 1 : strcmp(src, "loadCell") == 0 ? 2 : strcmp(src, "predict") == 0 ? 3 : 0;
-  d.weightOn         = doc["weightOn"] | true;
+  const auto scaleNo = [](const char* s) { return strcmp(s, "bluetooth") == 0 ? 1 : strcmp(s, "loadCell") == 0 ? 2 : strcmp(s, "predict") == 0 ? 3 : 0; };
+  d.weightSource     = scaleNo(doc["scaleSource"] | "");
+  d.weighWith        = scaleNo(doc["weighWith"] | "");
   const char* shotSt = doc["shotState"] | "idle";
   const bool brewOn  = doc["brewSwitchOn"] | false;
   d.maintAsk         = doc["maintenanceAsk"] | false;
@@ -286,7 +285,6 @@ static void loadConfig() {
   c.steamSetpoint = doc["steamTempC"] | 0.0f;
   c.weightOffset  = doc["weightOffsetG"] | 0.0f;
   c.PIDonly       = doc["pidOnly"] | false;
-  c.predictOn     = doc["predictOn"] | false;
   c.logShots      = doc["logShots"] | false;
   c.setpoint      = doc["brewTempC"] | liveSetpoint;
   c.targetWeight  = doc["targetWeightG"] | liveTarget;
@@ -314,7 +312,6 @@ static void saveConfig() {
   doc["steamTempC"]    = c.steamSetpoint;
   doc["weightOffsetG"] = c.weightOffset;
   doc["pidOnly"]       = c.PIDonly;
-  doc["predictOn"]     = c.predictOn;
   doc["brewTempC"]     = (int)lroundf(c.setpoint);       // default brew temp
   doc["targetWeightG"] = (int)lroundf(c.targetWeight);   // default brew weight
 

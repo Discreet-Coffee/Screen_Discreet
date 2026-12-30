@@ -264,8 +264,12 @@ const std::vector<Scene> kScenes = {
   {"controls_profile", [] { put(data.profileName, "Lever 9 to 6"); tap("Controls"); picture("controls_profile"); }},
   {"settings", [] { tap("Settings"); picture("settings"); }},
   {"pid", [] { tap("Settings"); tap("PID"); picture("pid"); }},
-  {"advanced", [] { data.predictOnNow = data.learning = data.learnDone = false; data.learnShots = 0; config.predictOn = config.logShots = false; config.version++; run(100); openAdvanced(); run(300); picture("advanced"); }},   // as on a new machine
-  {"advanced_learning", [] { data.learnDone = false; data.learnShots = 3; openAdvanced(); picture("advanced_learning"); }},
+  {"weigh_with", [] { tap("CHANGE"); check(shows("WEIGH WITH"), "the choices are open"); picture("weigh_with"); tap("LOAD CELL"); check(sentHas("weighLoadCell") && !shows("WEIGH WITH"), "the load cell is sent, and the card closes");
+     sent.clear(); tap("CHANGE"); tap("BLUETOOTH SCALE"); check(sent.empty(), "the one in use already: nothing to send"); tap("CHANGE"); tap("CLOSE"); check(!shows("WEIGH WITH") && sent.empty(), "CLOSE");
+     data.brewOn = true; run(300); tap("CHANGE"); run(100); check(!shows("WEIGH WITH"), "not while the brew switch is on"); }},
+  {"weigh_off", [] { data.weighWith = data.weightSource = 0; run(500); check(shows("WEIGHT OFF") && shows("no weight stop"), "off"); picture("weigh_off"); }},
+  {"advanced", [] { data.learning = data.learnDone = false; data.learnShots = 0; config.logShots = false; config.version++; run(100); openAdvanced(); run(300); picture("advanced"); }},   // as on a new machine
+  {"advanced_learning", [] { data.weighWith = 3; data.learnDone = false; data.learnShots = 3; openAdvanced(); picture("advanced_learning"); }},
 
 #ifndef OLD_SCREEN
   // ---- the OPV test ----

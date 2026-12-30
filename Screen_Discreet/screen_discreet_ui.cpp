@@ -164,8 +164,9 @@ static lv_obj_t *g_dot, *g_lblConn, *g_banner, *g_bannerLbl;
 static lv_obj_t *g_meter;           static lv_meter_indicator_t *g_needle;
 static lv_obj_t *g_lblPress;
 static lv_obj_t *g_arcW, *g_lblWeight, *g_lblWeightSub, *g_lblSrc;
-static lv_obj_t *g_btnWeightOn;                 // the weighing on/off switch on the weight card
-static bool      g_weightOn = true, g_weightBrewOn = false;
+static lv_obj_t *g_btnWeigh;                    // CHANGE on the weight card: what weighs the shots
+static bool      g_weightBrewOn = false;
+static int       g_weighWith = 0;               // 0 nothing, 1 Bluetooth scale, 2 load cell, 3 predicted weight
 static lv_obj_t *g_arcT, *g_arcTMark, *g_lblTemp, *g_lblTempSub;
 static lv_obj_t *g_chart;
 static lv_chart_series_t *g_serP, *g_serW, *g_serT, *g_serTemp, *g_serTempT;
@@ -188,7 +189,6 @@ static lv_obj_t *g_fVal[N_FIELDS];        // value label of each tile (NULL unti
 static lv_obj_t *g_fArc[N_FIELDS];        // ring of each tile
 static lv_obj_t *g_sw;                    // PID only switch (PID page)
 static lv_obj_t *g_swPredict = NULL;      // the learning switch (Settings > ADVANCED, PREDICTED WEIGHT)
-static void pw_show_switches();           // both predicted weight switches, from the machine's config
 // the config pages (Settings, PID, Advanced) share one working copy and one Save: [0] Settings, [1] PID, [2] Advanced
 #define N_CFG_PAGES 3
 static lv_obj_t *g_lblInfoBar[N_CFG_PAGES];  // info line
@@ -409,11 +409,10 @@ static void tare_cb(lv_event_t *e) {
   lv_timer_set_repeat_count(t, 1);
 }
 
-// The weight card's switch: weighing on or off (saved on the machine). Not while the
-// brew switch is on: a shot keeps what it started with.
-static void weight_toggle_cb(lv_event_t *e) {
-  if (lv_event_get_code(e) != LV_EVENT_CLICKED || g_weightBrewOn) return;
-  net_send_command(g_weightOn ? "weightOff" : "weightOn");
+// CHANGE on the weight card. Not while the brew switch is on: a shot keeps what it started with.
+static void weigh_open();
+static void weigh_open_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED && !g_weightBrewOn) weigh_open();
 }
 
 static void brew_cb(lv_event_t *e) {
@@ -827,7 +826,7 @@ static void build_brew_page(lv_obj_t *page) {
   g_lblWeightSub = mk_label(c2, "target --", FONT_M, C_DIM);
   lv_obj_align(g_lblWeightSub, LV_ALIGN_TOP_MID, 0, 174);
   // in the middle, under the target weight (Skorch, 2026-12-23)
-  g_btnWeightOn = mk_btn(c2, "ON", 130, 208, 64, 36, C_GREEN, C_WHITE, FONT_S, weight_toggle_cb, NULL);
+  g_btnWeigh = mk_btn(c2, "CHANGE", 112, 208, 100, 36, C_BTN, C_TEXT, FONT_S, weigh_open_cb, NULL);
 
   lv_obj_t *c3 = mk_card(page, 684, 10, 330, 292);
   lv_obj_t *t3 = mk_label(c3, "TEMPERATURE", FONT_S, C_DIM);
@@ -1117,7 +1116,6 @@ static void config_refresh_labels() {
     if (g_tcfg.PIDonly) lv_obj_add_state(g_sw, LV_STATE_CHECKED);
     else                lv_obj_clear_state(g_sw, LV_STATE_CHECKED);
   }
-  pw_show_switches();
 }
 
 static void field_cb(lv_event_t *e) {
@@ -1351,9 +1349,7 @@ static void relay_cb(lv_event_t *e) {
   g_relaySentAt = lv_tick_get();
   g_relayOn = want;
   net_send_command(want ? "valveRelayOn" : "valveRelayOff");
-  if (!want && g_tcfg.predictOn) {
-    g_tcfg.predictOn = false;
-    pw_show_switches();
+  if (!want && g_weighWith == 3) {
     note_show("PREDICTED WEIGHT IS OFF TOO", "It needs the 3-way valve relay to stop the drips at the end of a shot.");
   }
 }
@@ -1445,20 +1441,11 @@ static void mk_opv_card(lv_obj_t *page, int slot) {
   mk_btn(c, "CONFIGURE TANK SIZE", 14, 168, 214, 54, C_BTN, C_TEXT, FONT_S, tank_cb, (void *)(intptr_t)TK_SIZE_OPEN);
 }
 
-// "Predicted weight" tile (Skorch, 2026-12-20; learning 2026-12-21): USE IT (off by default;
-// switching it on shows a warning, and SAVE switches learning on the first time), LEARNING
-// (every shot logged; switched at once, not with SAVE; the first 5 shots keep it on), and
-// CALIBRATE (the calibration card).
-static lv_obj_t *g_swPredictOn = NULL, *g_pwAskLbl = NULL, *g_pwWarnOv = NULL;
+// "Predicted weight" tile: LEARNING (every shot logged; the first 5 keep it on) and CALIBRATE. It is chosen on the weight card.
+static lv_obj_t *g_pwAskLbl = NULL, *g_pwWarnOv = NULL;
 static bool      g_pwLearnOn = false, g_pwLearnLocked = false, g_pwLearnPosting = false;
 static uint32_t  g_pwLearnPostAt = 0;
 static void pwc_open();
-
-static void pw_show_switches() {
-  if (!g_swPredictOn || !g_tLoaded) return;
-  if (g_tcfg.predictOn) lv_obj_add_state(g_swPredictOn, LV_STATE_CHECKED);
-  else                  lv_obj_clear_state(g_swPredictOn, LV_STATE_CHECKED);
-}
 
 // learning, from the machine's status (so it follows the web page and the calibration card too)
 static void pw_learn_tick(const MachineData &d, bool online) {
@@ -1471,7 +1458,7 @@ static void pw_learn_tick(const MachineData &d, bool online) {
   }
   if (!online) return;
   g_pwLearnOn = d.learning;
-  g_pwLearnLocked = d.predictOnNow && !d.learnDone;
+  g_pwLearnLocked = d.weighWith == 3 && !d.learnDone;
   if (g_pwLearnOn) lv_obj_add_state(g_swPredict, LV_STATE_CHECKED);
   else             lv_obj_clear_state(g_swPredict, LV_STATE_CHECKED);
   char b[64];
@@ -1479,26 +1466,6 @@ static void pw_learn_tick(const MachineData &d, bool online) {
   else                 snprintf(b, sizeof(b), "Learning\n(log every\nshot)");
   set_text(g_pwAskLbl, b);
   set_opa(g_swPredict, g_pwLearnLocked ? LV_OPA_40 : LV_OPA_COVER);
-}
-
-static void pw_dirty() {
-  g_tDirty = true;
-  g_saveStage = 0;
-  set_save_ui("SAVE", C_GREEN);
-  pw_show_switches();
-}
-
-static void predict_on_cb(lv_event_t *e) {
-  if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
-  if (!g_tLoaded) { pw_show_switches(); return; }                // nothing to change yet: put it back
-  if (lv_obj_has_state(g_swPredictOn, LV_STATE_CHECKED) && !g_relayOn) {
-    pw_show_switches();
-    note_show("3-WAY VALVE RELAY", NEEDS_RELAY);
-    return;
-  }
-  g_tcfg.predictOn = lv_obj_has_state(g_swPredictOn, LV_STATE_CHECKED);
-  if (g_tcfg.predictOn && g_pwWarnOv) set_shown(g_pwWarnOv, true);   // SAVE switches learning on the first time
-  pw_dirty();
 }
 
 static void predict_sw_cb(lv_event_t *e) {                       // learning: sent at once
@@ -1534,9 +1501,8 @@ static void mk_bbw_card(lv_obj_t *page, int slot) {
   lv_obj_t *c = mk_card(page, x, y, 242, 236);
   lv_obj_t *t = mk_label(c, "PREDICTED WEIGHT", FONT_S, C_DIM);
   lv_obj_set_pos(t, 16, 12);
-  lv_obj_t *u = mk_label(c, "Use predicted\nweight", FONT_XS, C_TEXT);
-  lv_obj_set_pos(u, 16, 50);
-  g_swPredictOn = mk_small_switch(c, 154, 52, predict_on_cb);
+  lv_obj_t *u = mk_label(c, "To use it: CHANGE, on\nthe weight card.", FONT_XS, C_TEXT);
+  lv_obj_set_pos(u, 16, 46);
   g_pwAskLbl = mk_label(c, "Learning\n(log every\nshot)", FONT_XS, C_TEXT);
   lv_obj_set_pos(g_pwAskLbl, 16, 104);
   g_swPredict = mk_small_switch(c, 154, 114, predict_sw_cb);
@@ -1565,6 +1531,44 @@ static void note_show(const char *title, const char *text) {
   set_text(g_noteTitle, title);
   set_text(g_noteText, text);
   set_shown(g_noteOv, true);
+}
+
+// ---- what weighs the shots: one choice, sent at once ----
+static lv_obj_t *g_weighOv = NULL, *g_weighBtn[4];                    // the buttons by number: 0 off, 1 Bluetooth, 2 load cell, 3 predicted
+static bool      g_weighLearnDone = false;
+static void weigh_open() {
+  for (int i = 0; i < 4; i++) {
+    lv_obj_set_style_bg_color(g_weighBtn[i], i == g_weighWith ? C_GREEN : C_BTN, 0);
+    set_fg(btn_label(g_weighBtn[i]), i == g_weighWith ? C_WHITE : C_TEXT);
+  }
+  set_shown(g_weighOv, true);
+}
+static void weigh_cb(lv_event_t *e) {
+  if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+  const int what = (int)(intptr_t)lv_event_get_user_data(e);           // -1 = CLOSE
+  if (what == 3 && !g_relayOn) { set_shown(g_weighOv, false); note_show("3-WAY VALVE RELAY", NEEDS_RELAY); return; }
+  set_shown(g_weighOv, false);
+  if (what < 0 || what == g_weighWith) return;
+  static const char *const kCommands[] = {"weighOff", "weighBluetooth", "weighLoadCell", "weighPredict"};
+  net_send_command(kCommands[what]);
+  if (what == 3 && !g_weighLearnDone) set_shown(g_pwWarnOv, true);     // it has to learn the machine first
+}
+static void weigh_build() {
+  g_weighOv = mk_overlay();
+  lv_obj_t *b = mk_card(g_weighOv, 212, 60, 600, 480);
+  lv_obj_t *t = mk_label(b, "WEIGH WITH", FONT_L, C_TEXT);
+  lv_obj_set_pos(t, 24, 20);
+  static const struct { int what; const char *name; } kRows[] = {{2, "LOAD CELL"}, {1, "BLUETOOTH SCALE"}, {3, "PREDICTED"}, {0, "OFF"}};
+  for (int i = 0; i < 4; i++)
+    g_weighBtn[kRows[i].what] = mk_btn(b, kRows[i].name, 24 + (i % 2) * 280, 76 + (i / 2) * 100, 272, 88, C_BTN, C_TEXT, FONT_M, weigh_cb, (void *)(intptr_t)kRows[i].what);
+  lv_obj_t *m = mk_label(b, "Off: no weight stop, so you end the shot yourself.\nPredicted: no scale, the weight is worked out from the pump.", FONT_S, C_DIM);
+  lv_obj_set_pos(m, 24, 286);
+  mk_btn(b, "CLOSE", 24, 388, 552, 68, C_BTN, C_TEXT, FONT_L, weigh_cb, (void *)(intptr_t)-1);
+}
+static void weigh_tick(const MachineData &d) {
+  g_weighWith = d.weighWith;
+  g_weighLearnDone = d.learnDone;
+  if (g_weighOv && d.brewOn) set_shown(g_weighOv, false);
 }
 
 // ---- a shot in Maintenance (Skorch, V1.4.14): the water is about 30 C, so the pump waits for an answer ----
@@ -1804,8 +1808,7 @@ static void pw_warn_build() {
       "2  Learning comes on with it. While learning, predicted weight does not stop the shot: stop it with the brew switch, then weigh what is in the cup and enter it.\n"
       "3  After 5 shots you can switch learning off, and predicted weight stops your shots. Up to about 5 g either way is normal.\n"
       "4  Check it with scales every few weeks. If it is way off, switch learning on and weigh your shots until it is back in line.\n"
-      "5  Got a Bluetooth scale or the load cell? It weighs each shot for you.\n"
-      "6  Tap SAVE to keep it.", FONT_S, C_TEXT);
+      "5  Weigh the cup on any scale.", FONT_S, C_TEXT);
   lv_label_set_long_mode(m, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(m, 752);
   lv_obj_set_pos(m, 24, 62);
@@ -1986,12 +1989,11 @@ static void update_brew(const MachineData &d, bool shotActive) {
     lv_meter_set_indicator_value(g_meter, g_needle, needle);
   set_f(g_lblPress, "%.1f", d.pressure);
 
-  g_weightOn = d.weightOn;
   g_weightBrewOn = d.brewOn;
-  set_text(btn_label(g_btnWeightOn), d.weightOn ? "ON" : "OFF");
-  set_greyed(g_btnWeightOn, d.brewOn || !d.weightOn, C_GREEN, C_WHITE);   // it can't be changed during a shot
+  set_opa(g_btnWeigh, d.brewOn ? LV_OPA_40 : LV_OPA_COVER);   // it can't be changed during a shot
+  weigh_tick(d);
 
-  if (!d.weightOn) {                                // switched off on the weight card
+  if (!d.weighWith) {
     set_text(g_lblWeight, "--");
     lv_arc_set_value(g_arcW, 0);
     set_text(g_lblWeightSub, "no weight stop");
@@ -2022,7 +2024,7 @@ static void update_brew(const MachineData &d, bool shotActive) {
     set_fg(g_lblSrc, C_DIM);
   }
   // during a shot the label says what the scale is doing
-  if (!d.weightOn) {
+  if (!d.weighWith) {
     // WEIGHT OFF, set above
   } else if (d.scaleWaiting) {
     set_text(g_lblSrc, "SCALE PROBLEM");
@@ -3126,9 +3128,7 @@ static void popup_show_next() {
   const bool two = p.scale || p.wifi || p.question;
   lv_obj_set_pos(g_popOk, two ? 40 : 220, 262);
   lv_obj_set_width(g_popOk, two ? 180 : 200);
-  // E10 with predicted weight switched on (the machine's config): the shot carries on with it
-  const bool predict = p.scale && g_tLoaded && g_tcfg.predictOn;
-  set_text(btn_label(g_popContinue), p.question ? "SWITCH BACK" : p.wifi ? "CHANGE WI-FI" : predict ? "CONTINUE WITH PREDICT" : "CONTINUE WITH SHOT");
+  set_text(btn_label(g_popContinue), p.question ? "SWITCH BACK" : p.wifi ? "CHANGE WI-FI" : "CONTINUE WITH SHOT");
   lv_obj_set_style_bg_color(g_popContinue, (p.wifi || p.question) ? C_BLUE : C_GREEN, 0);
   if (two) lv_obj_clear_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
   else     lv_obj_add_flag(g_popContinue, LV_OBJ_FLAG_HIDDEN);
@@ -3386,7 +3386,7 @@ static void lost_shot_tick(const MachineData &d, bool online) {
 }
 
 static void lost_shot_text(const MachineData &d, char *b, size_t n) {
-  const bool stops = !d.flushMode && d.weightOn && d.weightSource > 0 && !d.weightStopOff && d.targetweight > 0;
+  const bool stops = !d.flushMode && d.weightSource > 0 && !d.weightStopOff && d.targetweight > 0;
   if (stops) snprintf(b, n, "LOST CONTACT.  The shot is still running and will stop by itself at %.0f g.", (double)d.targetweight);
   else       snprintf(b, n, "LOST CONTACT.  The %s is still running. Switch it off by hand.", d.flushMode ? "flush" : "shot");
 }
@@ -3998,7 +3998,7 @@ static void predict_tick(const MachineData &d, bool online) {
   char b[280];
   if (d.learning) {
     int n = 0;
-    if (d.predictOnNow && !d.learnDone) n = snprintf(b, sizeof(b), "Learning: %d of %d shots. ", d.learnShots, d.learnNeed);
+    if (d.weighWith == 3 && !d.learnDone) n = snprintf(b, sizeof(b), "Learning: %d of %d shots. ", d.learnShots, d.learnNeed);
     else                                n = snprintf(b, sizeof(b), "Learning is on. ");
     snprintf(b + n, sizeof(b) - n, "Pull at least %d shots before relying on predicted weight. Up to about 5 g either way is normal. "
              "Check it with scales every few weeks: if it is way off, keep weighing your shots until it is back in line.", d.learnNeed);
@@ -4941,6 +4941,7 @@ void ui_init() {
   pw_warn_build();
   inst_build();
   maint_build();
+  weigh_build();
   tank_build();
   note_build();
   alerts_build();
