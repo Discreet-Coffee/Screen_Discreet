@@ -158,6 +158,7 @@ static bool pollValues() {
   d.wifiMode         = strcmp(wm, "own") == 0 ? 1 : wm[0] ? 0 : -1;
   copyText(d.wifiReason, sizeof(d.wifiReason), wifi["ownReason"] | "");
   d.wifiHomeBack     = wifi["homeBack"] | false;
+  d.wifiDbm          = wifi["signalDbm"] | 0;
   copyText(d.wifiHome, sizeof(d.wifiHome), wifi["homeName"] | "");
   d.wifiTryId        = wifi["tryId"] | 0;
   const char* ts     = wifi["tryState"] | "";
@@ -1282,7 +1283,11 @@ int  net_save_status()       { return g_saveStatus; }
 void net_clear_save_status() { g_saveStatus = 0; }
 int  net_link_state()        { return g_link; }
 
-// one line: the versions, addresses and signal (the whole info bar since V1.4.6)
+static const char* signalWord(int dbm) {
+  return dbm == 0 ? "" : dbm >= -50 ? "  Wi-Fi excellent" : dbm >= -60 ? "  Wi-Fi strong" : dbm >= -70 ? "  Wi-Fi good" : dbm >= -80 ? "  Wi-Fi weak" : "  Wi-Fi poor";
+}
+
+// one line: the versions, addresses and signals (the whole info bar since V1.4.6)
 void net_info(char* buf, size_t n) {
   String me = WiFi.localIP().toString();
   lock();
@@ -1293,9 +1298,8 @@ void net_info(char* buf, size_t n) {
   String mc = haveIp ? ip.toString() : String("not found");
   // The machine's memory line was taken off (Skorch, 2026-12-18): the machine warns by itself (H7),
   // and its web page still shows the numbers.
-  snprintf(buf, n, "Screen %s (%s)   Machine %s (%s)   Wi-Fi %d dBm",
-           SCREEN_VERSION, me.c_str(), d.machineVersion[0] ? d.machineVersion : "?", mc.c_str(),
-           (int)WiFi.RSSI());
+  snprintf(buf, n, "Screen %s (%s)%s     Machine %s (%s)%s", SCREEN_VERSION, me.c_str(), signalWord(WiFi.RSSI()),
+           d.machineVersion[0] ? d.machineVersion : "?", mc.c_str(), signalWord(d.wifiDbm));
 }
 
 void net_pause(bool p) { g_paused = p; }

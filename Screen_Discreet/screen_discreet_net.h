@@ -74,6 +74,7 @@ struct MachineData {
   // the machine's Wi-Fi (V2.2.0): 0 your Wi-Fi, 1 its own network "Discreet Coffee", -1 unknown
   // (an older machine). ownReason: "notSet", "cantJoin" or "dropped". homeBack: your Wi-Fi is
   // back, so ask whether to switch (commands wifiUseHome, wifiStayOwn)
+  int      wifiDbm = 0;        // the machine's own signal (machine V2.4.14; 0 = not known)
   int      wifiMode = -1;
   char     wifiReason[12] = "";
   bool     wifiHomeBack = false;
