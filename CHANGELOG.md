@@ -9,13 +9,13 @@ needs. The machine firmware has its own changelog in the Discreet_v2.0 repositor
 
 ---
 
-## V1.5.7 (2026-12-30)
+## V1.5.7 (2026-12-30) - released 2026-12-31
 
 **The bottom line of Settings says how good the Wi-Fi is, in words, for the touchscreen and for the machine** (Skorch): excellent, strong, good, weak or poor. It was one number, the touchscreen's own. The machine's needs V2.4.14; with an older one that word is left out.
 
 - **Tested on the PC:** all 77 pages, with the longest text that line can have. On Skorch's screen since 30 December.
 
-## V1.5.6 (2026-12-30)
+## V1.5.6 (2026-12-30) - released in V1.5.7
 
 **CHANGE on the weight card: WEIGH WITH load cell, Bluetooth scale, predicted or off.** Needs machine V2.4.11.
 

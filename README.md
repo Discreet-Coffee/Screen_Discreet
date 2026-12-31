@@ -1,6 +1,6 @@
 # Discreet Screen
 
-> **Latest release: V1.5.5 (29 Dec 2026),** for machine firmware [V2.4.9](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.4.9). Update both together ([release notes](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest)). Please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
+> **Latest release: V1.5.7 (31 Dec 2026),** for machine firmware [V2.4.15](https://github.com/Discreet-Coffee/Discreet_v2.0/releases/tag/v2.4.15). Update both together ([release notes](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest)). Please report anything odd on the [Discord](https://discreetcoffee.co.uk/discord).
 
 The touchscreen for **Discreet**, a free espresso machine controller. It runs on a
 **Waveshare ESP32-S3 Touch LCD 7B** (7 inch, 1024 x 600) and talks to the machine
@@ -67,7 +67,7 @@ has been off for a minute, and nobody has touched the screen for a minute, it sh
 ## What you need
 
 - A Waveshare ESP32-S3 Touch LCD 7B
-- A Discreet machine running **V2.4.9** firmware, on the same Wi-Fi network. Update the two together:
+- A Discreet machine running **V2.4.15** firmware, on the same Wi-Fi network. Update the two together:
   with an older machine, the new pages have nothing to talk to
 - The Arduino IDE with Waveshare's **ESP32 XIP board package, version 3.1.1**
   (the board appears as "Waveshare ESP32S3 XIP")
