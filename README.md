@@ -9,6 +9,10 @@ button presses to the machine.
 
 Website: [discreetcoffee.co.uk](https://discreetcoffee.co.uk) · Join the Discord: [discreetcoffee.co.uk/discord](https://discreetcoffee.co.uk/discord)
 
+[![The touchscreen during a shot, in a web browser](images/guide/touch-it.jpg)](https://discreetcoffee.co.uk/touchscreen)
+
+**Try it before you buy one:** [touch the real program](https://discreetcoffee.co.uk/touchscreen) in your browser.
+
 ![Brew screen](images/brew.png)
 
 *Near the end of a Classic shot: 8 seconds of pre-infusion at 3 bar, then 9 bar until the weight
@@ -88,9 +92,19 @@ shared as a zip: install them manually (the list above).
 
 ## Install without building (easiest)
 
+**The easy way: [discreetcoffee.co.uk/screen-install](https://discreetcoffee.co.uk/screen-install).** In Chrome or Edge on a computer, one button
+puts the firmware on the screen. On the back of the board, slide the small switch to **UART1** and use the USB-C port marked
+**UART1**, not the one marked USB. If it doesn't work for you, do it by hand as below, and tell us on the
+[Discord](https://discreetcoffee.co.uk/discord) what it said.
+
+[![The install page: a photo of the UART1 switch and port, and one button for the firmware](images/guide/install.jpg)](https://discreetcoffee.co.uk/screen-install)
+
+<details>
+<summary><strong>Or do it by hand</strong></summary>
+
 1. Download `Screen_Discreet_V1.x.x_full_flash_at_0x0.bin` from the
    [latest release](https://github.com/Discreet-Coffee/Screen_Discreet/releases/latest).
-2. Plug the screen in by USB. In **Chrome or Edge**, open
+2. Slide the switch to **UART1** and plug the screen in by USB, in the UART1 port. In **Chrome or Edge**, open
    <https://espressif.github.io/esptool-js/>, set the baud rate to 921600, click
    **Connect** and pick the port.
    **If it says "Failed to connect":** set the baud rate to **115200**, then press and
@@ -98,10 +112,15 @@ shared as a zip: install them manually (the list above).
    holding BOOT until the log shows the chip type (ESP32-S3). Then let go.
 3. Set the flash address to **0x0**, choose the file, and click **Program**. When it reaches 100%, click
    **Disconnect** and press **RST** (or unplug and plug it back in) to start it.
-4. Start the coffee machine. With no Wi-Fi set (machine V2.2.1 or later, SD card copied as it
+
+</details>
+
+**Then set the Wi-Fi:**
+
+1. Start the coffee machine. With no Wi-Fi set (machine V2.2.1 or later, SD card copied as it
    is), it runs its own network **Discreet Coffee** and the screen joins it by itself: the top
    bar says **Discreet AP**.
-5. Set the Wi-Fi for both: **Settings → WI-FI → MACHINE WI-FI**, tap your network and type its
+2. Set the Wi-Fi for both: **Settings → WI-FI → MACHINE WI-FI**, tap your network and type its
    password. The machine joins it, and the screen saves the same network and moves too. If
    the password is wrong, nothing changes: try again.
 
@@ -113,8 +132,16 @@ machine: **Settings → WI-FI** and tap a network (that sets the screen's own Wi
 The file holds no Wi-Fi details: they are typed in on the screen and kept in its own memory.
 To change network later: **Settings → WI-FI**, or tap the red "No Wi-Fi" banner.
 
-**Updating later.** The simplest way is the same steps again with the new full flash file. The
+**Updating later.** The simplest way is the [install page](https://discreetcoffee.co.uk/screen-install) again, or the new full flash file by hand. The
 screen forgets its Wi-Fi, so choose it again afterwards. Update the machine at the same time.
+
+## Power it from the machine
+
+The screen takes 5 V from the Discreet board, into its socket marked **POWER**: red to 5V, black to GND. **Not the socket
+with only − and +:** that one is for a battery. Everything else goes over Wi-Fi. It is one of the steps of
+[Wire it in](https://discreetcoffee.co.uk/wire-it-in), in 3D.
+
+[![The back of the touchscreen: a red and black lead from the POWER socket to 5 V out on the Discreet board](images/guide/power.jpg)](https://discreetcoffee.co.uk/wire-it-in)
 
 ## Board settings (Arduino IDE, Tools menu)
 
